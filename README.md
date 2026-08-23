@@ -117,6 +117,25 @@ python3 belge_lab.py --wmode closed        # 🧾 Belge-5 + belge doğrulaması
 
 Veri: fiyatlar **FMP**, makro/faiz serileri **FRED** (anahtar gerekmez).
 
+## Günlük kâğıt takibi (Telegram)
+
+`paper_takip.py` seçili yöntemi 1 Haziran 2026'dan bugüne koşturur, defteri
+`~/.paper_<yöntem>.json`'a yazar ve Telegram'a günlük rapor gönderir.
+
+```bash
+python3 paper_takip.py                    # takip edilen yöntem (belge · günlük RSI)
+python3 paper_takip.py --yontem usta      # Usta-5
+python3 paper_takip.py --yontem belgeresmi # Belge-5'in belgeye birebir hâli
+python3 paper_takip.py --karne            # 1/2/5/10 yıllık grafikli karne
+python3 paper_takip.py --dry-run          # göndermeden ekrana bas
+```
+
+Her yöntemin **ayrı defteri** var; takip edilen yöntemi değiştirmek eskisinin
+geçmişini silmez. Geçmiş **kilitli**: kapanmış bir işlem sonradan değişirse
+üzerine yazılmaz, rapora uyarı düşer.
+
+Cron: `30 0 * * 2-6` (00:30 TR = 17:30 ET, Pzt-Cum kapanışları).
+
 ## Test
 
 ```bash

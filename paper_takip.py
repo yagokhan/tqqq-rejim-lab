@@ -46,12 +46,26 @@ TG = "https://api.telegram.org/bot{tok}/{method}"
 
 # Takip edilebilir yöntemler. `kw` motorun backtest çağrısına geçer.
 YONTEMLER = {
+    # TAKİP EDİLEN: Belge-5, haftalık RSI GÜNLÜK okumayla.
+    # Belgenin kendi hâli Cuma kapanışını kullanır; kullanıcı günlük okuma
+    # istedi. Ölçüm (2010-2026): 2/5/10 yılda belirgin daha iyi
+    # (CAGR/DD 0,82→1,73 · 0,76→1,58 · 1,16→1,56) ama TAM dönemde biraz kötü
+    # (0,85→0,81) ve çukur derinleşiyor (−%55,0 → −%63,0).
+    # Bu sürüm ARTIK BELGEYE BİREBİR SADIK DEĞİLDİR; adı da öyle yazıyor.
     "belge": {
-        "ad": "BELGE-5", "emoji": "🧾",
-        "alt": "dış belgenin birebir uygulaması",
-        "kw": {"weekly_mode": "closed"},      # belgenin kendi okuması
+        "ad": "BELGE-5 · günlük RSI", "emoji": "🧾",
+        "alt": "belgedeki yöntem, haftalık RSI her günün kapanışıyla",
+        "kw": {"weekly_mode": "developing"},
         "defter": "~/.paper_belge5.json",
         "koruma": False,                       # oynaklık hedeflemesi YOK
+    },
+    # Belgenin BİREBİR hâli — kıyas için koşulabilir kalsın.
+    "belgeresmi": {
+        "ad": "BELGE-5 · belgeye sadık", "emoji": "📄",
+        "alt": "dış belgenin birebir uygulaması (Cuma kapanışı RSI)",
+        "kw": {"weekly_mode": "closed"},
+        "defter": "~/.paper_belge5_resmi.json",
+        "koruma": False,
     },
     "usta": {
         "ad": "USTA-5", "emoji": "🏆",
@@ -194,7 +208,8 @@ def gunluk_mesaj(d, reg, r, m):
 
     L = []
     y = _y()
-    L.append(f"{y['emoji']} <b>{y['ad']} · günlük kâğıt takibi</b>")
+    L.append(f"{y['emoji']} <b>{y['ad']}</b>")
+    L.append("<i>günlük kâğıt takibi</i>")
     L.append(f"<i>{_e(bugun.date())} kapanışı</i>")
     L.append("")
 
@@ -230,8 +245,10 @@ def gunluk_mesaj(d, reg, r, m):
 
     L.append("")
     L.append("🔎 <b>SİNYALLER</b>")
+    okuma = ("her günün kapanışı" if _y()["kw"].get("weekly_mode") == "developing"
+             else "Cuma kapanışı")
     L.append(f"   rejim skoru <b>%{skor:.0f}</b> — giriş ≥%50 · çıkış &lt;%30")
-    L.append(f"   haftalık RSI <b>{rsi:.1f}</b> — giriş &gt;50 · çıkış &lt;45 · dip &lt;40")
+    L.append(f"   haftalık RSI <b>{rsi:.1f}</b> ({okuma}) — giriş &gt;50 · çıkış &lt;45 · dip &lt;40")
     yon = "üstünde ✅" if qq > ema else "ALTINDA ⚠️"
     L.append(f"   QQQ {qq:.2f} · EMA200 {ema:.2f} → {yon}")
 
@@ -466,6 +483,70 @@ def gecis_mesaji(d, reg, r, m):
     return "\n".join(L)
 
 
+def guncelleme_mesaji(d, reg, r, m):
+    """Takip edilen yöntemin AYARI değişti (yöntemin kendisi değil)."""
+    y = _y()
+    acik = r["acik"]
+    L = []
+    L.append("🔧 <b>AYAR DEĞİŞİKLİĞİ: HAFTALIK RSI ARTIK GÜNLÜK OKUNUYOR</b>")
+    L.append("")
+    L.append("Takip edilen yöntem yine <b>Belge-5</b>. Değişen tek şey haftalık "
+             "RSI'ın nasıl okunduğu.")
+    L.append("")
+    L.append("📌 <b>NE DEĞİŞTİ</b>")
+    L.append("<b>Önce:</b> haftalık RSI yalnız <b>Cuma kapanışında</b> güncelleniyordu. "
+             "Hafta ortasında ne olursa olsun değer sabit kalıyordu — belgenin kendi "
+             "tarifi böyleydi.")
+    L.append("<b>Şimdi:</b> <b>her günün kapanışıyla</b> güncelleniyor. TradingView'de "
+             "haftalık grafiğe canlı baktığında gördüğün değerin aynısı. "
+             "Yalnız bugüne kadarki veriyi kullanır, geleceği görmez.")
+    L.append("")
+    L.append("📌 <b>NEDEN ÖNEMLİ</b>")
+    L.append("Dip alımı <b>haftalık RSI &lt;40</b> şartına bağlı. Panik günleri çoğu zaman "
+             "hafta ortasında olur ve Cuma'ya kadar toparlanır — Cuma okumasıyla o dipler "
+             "hiç görünmüyordu. 2022'de bu yüzden <b>üç dip alımı kaçırılmıştı</b> "
+             "(+%24,8 · +%14,2 · +%30,9).")
+    L.append("")
+    L.append("📊 <b>ÖLÇÜM (2010-2026)</b>")
+    L.append("<code>vade     Cuma    günlük</code>")
+    L.append("<code>1 yıl    3,35     3,24</code>")
+    L.append("<code>2 yıl    0,82     1,73</code>")
+    L.append("<code>5 yıl    0,76     1,58</code>")
+    L.append("<code>10 yıl   1,16     1,56</code>")
+    L.append("<code>tam      0,85     0,81</code>")
+    L.append("<i>(risk-ayarlı ölçüt CAGR/DD — yüksek olan iyi)</i>")
+    L.append("")
+    L.append("2, 5 ve 10 yılda <b>belirgin daha iyi</b>. $10.000, 10 yılda $12.648'e "
+             "karşı <b>$24.927</b> oluyor — yaklaşık iki katı.")
+    L.append("")
+    L.append("⚠️ <b>Ama iki bedeli var, gizlemiyorum:</b>")
+    L.append("• Tam 16,5 yıllık dönemde <b>biraz daha kötü</b> (0,85 → 0,81).")
+    L.append("• En derin çukur <b>−%55'ten −%63'e</b> iniyor. −%40'ın altında geçirdiği "
+             "gün oranı %2,7'den %5,9'a çıkıyor.")
+    L.append("• 2010-2015 penceresinde ölçüt 0,47'den <b>0,39</b>'a düşüyor — üstünlük "
+             "son 10 yıla dayanıyor, en eski dönemde tersine dönüyor.")
+    L.append("")
+    L.append("Ayrıca bu sürüm artık belgeye <b>birebir sadık değil</b>; mesaj başlığında "
+             "\"günlük RSI\" diye ayrıca yazıyor ki karışmasın.")
+    L.append("")
+    L.append("━━━━━━━━━━━━━━━")
+    L.append("🧾 <b>KÂĞIT TAKİBİ — DEFTERDE SIÇRAMA YOK</b>")
+    L.append(f"$10.000 → <b>${m['son']:,.0f}</b>  (<b>{_p(m['roi'])}%</b>) · "
+             f"en derin çukur {_p(m['maxdd'])}%".replace(",", "."))
+    L.append("Bu pencerede iki okuma da <b>aynı sonucu</b> veriyor (aynı giriş, aynı "
+             "fiyat), yani ayar değişikliği geçmiş defteri bozmadı. 1 Haziran 2026 "
+             "başlangıcı ve $10.000 sermaye aynen devam.")
+    if acik:
+        L.append(f"Şu an <b>pozisyonda</b> ({_e(acik['tur'])} alım, {_e(acik['giris'])} girişli).")
+    else:
+        L.append("Şu an <b>nakitte</b>.")
+    L.append("")
+    L.append("⏰ Günlük mesaj yine <b>her işlem günü 00:30</b>. "
+             "22:45'teki Qulla-21 taraması değişmedi.")
+    L.append("<i>Geçmiş performans gelecek getiriyi garanti etmez. Yatırım tavsiyesi değildir.</i>")
+    return "\n".join(L)
+
+
 def main():
     global SECILI
     ap = argparse.ArgumentParser(description="🏆 Usta-5 kâğıt takibi")
@@ -474,6 +555,7 @@ def main():
                     help="takip edilecek yöntem (varsayılan: belge)")
     ap.add_argument("--announce", action="store_true", help="tanıtım mesajı")
     ap.add_argument("--gecis", action="store_true", help="yöntem değişikliği duyurusu")
+    ap.add_argument("--guncelleme", action="store_true", help="ayar değişikliği duyurusu")
     ap.add_argument("--karne", action="store_true", help="1/2/5/10 yıllık grafikli karne")
     ap.add_argument("--no-refresh", action="store_true", help="veriyi yeniden indirme")
     a = ap.parse_args()
@@ -498,7 +580,9 @@ def main():
             print(f"karne gönderildi (grafik + {len(metin)} karakter)")
         return
 
-    if a.gecis:
+    if a.guncelleme:
+        metin = guncelleme_mesaji(d, reg, r, m)
+    elif a.gecis:
         metin = gecis_mesaji(d, reg, r, m)
     elif a.announce:
         metin = tanitim_mesaji(d, reg, r, m)
