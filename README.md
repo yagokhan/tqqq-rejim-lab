@@ -100,7 +100,11 @@ systemctl --user enable --now tqqq-pano
 loginctl enable-linger $USER        # yeniden başlatmadan sonra da açılsın
 ```
 
-Sonra `http://localhost:8071`. Yönetim: `systemctl --user {status,restart,stop} tqqq-pano`,
+Sonra `http://localhost:8071`. Aynı ağdaki telefondan/tabletten de açılır:
+`http://<makine-adı>.local:8071` (mDNS — IP değişse de çalışır) veya doğrudan LAN IP'si.
+Yalnız bu makineye kapatmak için servis dosyasına `Environment=HOST=127.0.0.1` ekle.
+
+Yönetim: `systemctl --user {status,restart,stop} tqqq-pano`,
 günlük: `journalctl --user -u tqqq-pano -f`.
 
 Komut satırından tek yöntem:

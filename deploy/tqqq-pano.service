@@ -7,7 +7,7 @@ After=network-online.target
 Type=simple
 WorkingDirectory=%h/tqqq-rejim-lab
 Environment=PORT=8071
-Environment=HOST=127.0.0.1
+Environment=HOST=0.0.0.0
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 %h/tqqq-rejim-lab/server.py
 Restart=on-failure
