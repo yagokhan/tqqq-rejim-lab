@@ -1,0 +1,19 @@
+# sırlar
+.env
+*.key
+.portfolio_keys.json
+# önbellek / çıktı
+cache/
+swing2_cache/
+swing2_out/
+_test_cache/
+*.pkl
+*.csv
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+# zaman damgalı yerel yedekler (bak., bak2., bak3. … hepsi)
+*.bak*
+.pytest_cache/

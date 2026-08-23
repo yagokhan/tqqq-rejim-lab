@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TQQQ Rejim Lab</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+:root{
+  --bg:#0b0f14; --card:#141b24; --elev:#1c2531; --border:#26303d; --border2:#33414f;
+  --fg:#e6ebf2; --muted:#8a95ad; --green:#27c281; --red:#ff5d6c; --amber:#f5b14c; --blue:#5aa2ff;
+}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:Arial,Helvetica,sans-serif;margin:0;padding:22px;font-size:14px}
+.wrap{max-width:1140px;margin:0 auto}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+h1{margin:0 0 2px;font-size:22px}
+.kicker{font-size:11px;letter-spacing:.6px;color:var(--muted);text-transform:uppercase}
+.muted{color:var(--muted)}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin:14px 0}
+.tabs{display:flex;gap:8px;margin:14px 0}
+.tab{padding:8px 16px;border-radius:8px;border:1px solid var(--border2);background:var(--elev);color:var(--fg);cursor:pointer;font-weight:700;font-size:13px}
+.tab.active{background:linear-gradient(90deg,#059669,#0d9488);border-color:transparent}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;align-items:end}
+label.fld{display:block}
+label.fld .kicker{margin-bottom:3px;display:block}
+select,input[type=text],input[type=number],input[type=date]{width:100%;background:var(--bg);border:1px solid var(--border2);color:var(--fg);border-radius:6px;padding:7px 10px;font-size:13px}
+.chk{display:flex;align-items:center;gap:6px;font-size:13px}
+.btn{background:linear-gradient(90deg,#059669,#0d9488);color:#fff;border:none;border-radius:7px;padding:9px 20px;font-size:14px;font-weight:700;cursor:pointer}
+.btn.alt{background:linear-gradient(90deg,#f97316,#ef4444)}
+.btn:disabled{opacity:.5;cursor:default}
+.hint{font-size:12px;color:var(--muted);margin-top:8px;min-height:16px}
+.mcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.mc{background:var(--elev);border:1px solid var(--border);border-radius:10px;padding:11px 13px}
+.mc .v{font-size:20px;font-weight:800}
+.mc .l{font-size:11px;color:var(--muted)}
+.pos{color:var(--green)}.neg{color:var(--red)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 9px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);background:var(--elev);cursor:pointer;position:sticky;top:0}
+.scroll{max-height:340px;overflow:auto;border:1px solid var(--border);border-radius:8px}
+.pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700}
+.pill.g{background:rgba(39,194,129,.16);color:var(--green)}.pill.r{background:rgba(255,93,108,.16);color:var(--red)}
+.pill.a{background:rgba(245,177,76,.16);color:var(--amber)}.pill.b{background:rgba(90,162,255,.16);color:var(--blue)}
+.hide{display:none}
+.foot{font-size:11px;color:var(--muted);text-align:center;margin-top:22px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card" style="display:flex;justify-content:space-between;align-items:center;">
+    <div>
+      <div class="kicker">Bağımsız · serve.py /api · FMP verisi</div>
+      <h1>TQQQ Rejim Lab</h1>
+      <div class="muted" style="font-size:12px;">Sinyal <b>QQQ</b> üzerinden üretilir, işlem <b>TQQQ</b>'da yapılır · altı yöntem, ortak kıyas: QQQ al-tut · risk ölçütü CAGR/DD</div>
+    </div>
+    <div class="muted" style="font-size:12px;text-align:right;">
+      <a id="paperDashLink" href="http://localhost:8061/" target="_blank" rel="noopener" title="Canlı kağıt-trade dashboard: portföy, tarama, AL/SAT grafikleri (port 8061).">📓 Paper Dashboard ↗</a><br>
+      Portföy takipten ayrı.<br><a href="/portfolio-tracker.html" title="Portföy takip uygulamasına dön (ayrı sayfa/port).">← Portföy</a>
+    </div>
+  </div>
+  <script>/* Paper Dashboard linkini geçerli host'a göre 8061'e ayarla (yerel/uzak fark etmez) */
+   (function(){var l=document.getElementById('paperDashLink');if(l)l.href=location.protocol+'//'+location.hostname+':8061/';})();</script>
+
+  <div class="tabs">
+    <div class="tab active" id="tab-bt" onclick="showTab('bt')" title="Yöntem ve dönem seç, koştur; getiri, düşüş, işlem defteri ve sinyal grafiğini gör.">📊 Backtest</div>
+  </div>
+
+  <!-- ===================== BACKTEST ===================== -->
+  <div id="panel-bt">
+    <div class="card">
+      <div class="grid">
+        <label class="fld" title="Geriye dönük test süresi. Aşağıdaki tarih aralığı girilirse bu yok sayılır."><span class="kicker">Dönem</span>
+          <select id="period"><option value="2y">2 yıl</option><option value="1y">1 yıl</option><option value="5y">5 yıl</option><option value="10y">10 yıl</option></select></label>
+        <label class="fld" title="El ile test aralığı başlangıcı. İkisi de doluysa 'Dönem'i ezer; öncesinden ~420 takvim günü ısınma (SMA200 vb.) indirilir."><span class="kicker">Başlangıç (ops.)</span><input type="date" id="start"></label>
+        <label class="fld" title="El ile test aralığı bitişi. İkisi de doluysa 'Dönem'i ezer."><span class="kicker">Bitiş (ops.)</span><input type="date" id="end"></label>
+      </div>
+      <div class="grid" style="margin-top:12px;">
+        <div class="fld" style="flex:1 1 100%;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+          <span class="kicker">Yöntem</span>
+          <select id="method" onchange="onMethodChange()" style="margin-top:4px;font-size:15px;font-weight:800;" title="Hangi yöntemin backtest'i koşulacak.">
+            <option value="sarkac">🔔 Sarkaç-14 — QQQ'nun RSI salınımıyla TQQQ al-sat</option>
+            <option value="rejim">🧭 Rejim-5 — QQQ rejim skoruyla TQQQ al-sat (normal + dip)</option>
+            <option value="makro">🌐 Makro-5 — aynı kurallar, MAKRO rejim skoruyla (kurallar kilitli)</option>
+            <option value="usta" selected>🏆 Usta-5 — ölçümle seçilmiş bileşenlerin birleşimi (ÖNERİLEN)</option>
+            <option value="belge">🧾 Belge-5 — belgedeki yöntemin birebir uygulaması (piyasa+makro faktörler, maliyetli)</option>
+            <option value="deney">🔬 Deney-5 — aynı kurallar, 8568'li aramanın KAZANAN makro seti (DENEYSEL)</option>
+          </select>
+          <div class="muted" id="desc-deney" style="font-size:12px;margin-top:6px;display:none;"><b>Ne yapar:</b> 🌐 Makro-5 ile <b>birebir aynı kurallar</b>, sadece 5 ekonomi göstergesi farklı: kredi farkı, TÜFE, 10 yıllık faiz, çekirdek enflasyon, tüketici güveni. Bu beşli, 18 gösterge arasından <b>8568 kombinasyon denenerek</b> seçildi ve geçmişte en iyi sonucu verdi. <b style="color:#ff9aa4">⚠️ Ama deneyseldir.</b> Sebebi şu: içlerinden birini değiştirdiğin anda üstünlük kayboluyor (65 komşunun hiçbiri yaklaşamıyor). Yani "gerçek bir kural" değil, bu geçmişe uymuş belirli bir bileşim olabilir. Üstünlüğün büyük kısmı 2022'yi atlatmasından geliyor. <b>Karar vermek için değil, kayıt için duruyor.</b></div>
+          <div class="muted" id="desc-usta" style="font-size:12px;margin-top:6px;display:none;"><b>Ne yapar:</b> Diğer beş yöntemin parçaları aynı motorda tek tek ölçüldü, <b>kazananlar</b> burada birleştirildi. Kurallar 🌐 Makro-5'in aynısı; skor 🧾 Belge-5'in 5 piyasa göstergesi (kredi · genişlik · dolar · reel faiz · likidite). <b>Tek yeni kural:</b> pozisyon büyüklüğü TQQQ'nun oynaklığına bağlanır — piyasa çalkantılıysa daha küçük, sakinse daha büyük girer. <b>Alım/satım kuralları değişmez</b>, sadece miktar. Nakit beklerken 3 aylık hazine bonosu faizi işler, 5 bps işlem maliyeti düşülür. <b>Sonuç (16,5 yıl):</b> CAGR %38 · en derin çukur −%39 · CAGR/DD 0,99 — Makro-5 (0,84) ve Belge-5 (0,85) üstünde, QQQ'nun (0,52) iki katı. <span style="opacity:.75">Zayıf noktası: 2010-2015 penceresinde QQQ'nun altında (0,82 vs 1,08), çünkü QQQE 2012'de başlıyor ve skor o dönem dört göstergeyle koşuyor.</span></div>
+          <div class="muted" id="desc-belge" style="font-size:12px;margin-top:6px;display:none;"><b>Ne yapar:</b> Kurallar 🌐 Makro-5 ile birebir aynı, ama <b>motoru ve göstergeleri belgedeki gibi</b>: <b>5 faktör</b> — KRE (HYG toplam getirisi &gt; EMA200) · GEN (QQQE &gt; EMA200) · DOL (dolar endeksi &lt; EMA100) · REE (10Y reel faizin 20 günlük değişimi ≤ 0) · LİK (Fed bilançosu − TGA − ters repo 20 günde artıyor). <b>Ne zaman alır/satar:</b> Makro-5'in aynısı. <b>Farkı:</b> sinyal kapanışta oluşur ama emir <b>ertesi gün açılıştan</b> girilir, <b>5 bps işlem maliyeti</b> vardır ve <b>nakitteyken 3 aylık hazine bonosu faizi işler</b>. Verisi başlamamış faktör "olumsuz" değil "hesaplanamaz" sayılıp <b>paydadan düşülür</b> (QQQE 2012'de başlar), skor <b>5 günün ortalamasıyla</b> yumuşatılır.</div>
+          <div class="muted" id="desc-makro" style="font-size:12px;margin-top:6px;display:none;"><b>Ne yapar:</b> 🧭 Rejim-5 ile aynı kurallar, ama "piyasanın havası" 5 <b>ekonomi verisinden</b> ölçülür: büyüme, enflasyon, işsizlik, istihdam ve faiz. Her biri iyiyse 20 puan. <b>Komisyon ve kayma yok</b>, ham fiyattan hesaplanır. <b>Kurallar kilitli</b> — eşiklerle oynamak istersen 🧭 Rejim-5'i kullan. <span style="opacity:.75">Veri FRED'den gelir (FMP bu planda ekonomi geçmişi vermiyor). Ekonomi verileri geç açıklandığı için her seri gerçekte bilinebildiği tarihe kaydırılır — geleceği görmez.</span></div>
+          <div class="muted" id="desc-rejim" style="font-size:12px;margin-top:6px;display:none;"><b>Ne yapar:</b> Piyasanın genel havasına ("rejim skoru") bakıp TQQQ alır satar. Skor 5 piyasa göstergesinden çıkar: her biri iyiyse 20 puan, toplam 100. <b>İki tür alım var:</b> hava iyiyse <i>normal alım</i>, sert düşüşte <i>dip alımı</i>. <b>Çıkış:</b> hava bozulursa, QQQ 200 günlük ortalamanın altına inerse veya haftalık RSI zayıflarsa satar. %100 kâra ulaşan pozisyonun yarısı satılır. Buradaki tüm eşikler <b>elle ayarlanabilir</b>. Haftalık RSI her günün kapanışıyla güncellenir.</div>
+          <div class="muted" id="desc-sarkac" style="font-size:12px;margin-top:6px;display:none;"><b>Ne yapar:</b> QQQ'nun RSI'ı çok düşünce (aşırı satım) TQQQ alır, çok yükselince (aşırı alım) satar. Arada hiçbir şey yapmaz — ya tamamen içeride ya tamamen nakitte. <b>Sinyal QQQ'dan, işlem TQQQ'da.</b> Kıyas çizgisi QQQ al-tut, yani piyasanın kendisi. Kaynak: BalintDavid'in TradingView göstergesi.</div>
+        </div>
+      </div>
+      <div class="grid" id="sarkac-params" style="margin-top:12px;display:none;">
+        <label class="fld" title="RSI periyodu. DİKKAT: kaynak Pine göstergesinin VARSAYILANI 7'dir (defval=7) — TradingView'de ayarı değiştirmediysen orada gördüğün 7'dir ve 14'ten ~3 kat fazla sinyal üretir (son 2 yılda 6 AL vs 2 AL). Ölçüm: 7 → CAGR %15,1 · 9 → %21,6 (en iyi CAGR/DD 0,36) · 14 → %23,6 · 21 → %11,4."><span class="kicker">RSI uzunluğu <span style="opacity:.6;font-weight:400">(Pine vars. 7)</span></span>
+          <input type="number" id="rsiLen" value="14" min="2" max="100" step="1"></label>
+        <label class="fld" title="Bu seviyeye değince SAT (51-100)."><span class="kicker">Aşırı alım (SAT ≥)</span>
+          <input type="number" id="rsiOB" value="70" min="51" max="100" step="1"></label>
+        <label class="fld" title="Bu seviyeye değince AL (1-49)."><span class="kicker">Aşırı satım (AL ≤)</span>
+          <input type="number" id="rsiOS" value="30" min="1" max="49" step="1"></label>
+        <label class="fld" title="Sinyal ne zaman doğsun? Pine göstergesinin kendisi bölgeye GİRİŞTE tetikler (RSI 30'a değdiği ilk bar AL). 'Çıkışta' seçeneği dip teyidini bekler — ölçüldü, daha kötü (CAGR %16,4 vs %23,4)."><span class="kicker">Sinyal anı</span>
+          <select id="rsiSigMode"><option value="touch" selected>bölgeye GİRİŞTE (Pine göstergesi)</option><option value="exit">bölgeden ÇIKIŞTA (teyit bekler)</option></select></label>
+        <label class="fld" title="0 = kapalı (yalnız RSI ile sat). >0 ise fiyat EMA'nın altına KAPANINCA satar. Stop KURULMA şartlıdır: RSI 30'da alırken fiyat zaten EMA altındadır, o yüzden stop ancak fiyat EMA üstüne kapandıktan sonra aktif olur. Ölçüm (2010-2026, replace/TQQQ): EMA5 0,87 · EMA6 0,90 · EMA7 0,88 · EMA8 0,92 · EMA9 0,18 · EMA21 0,29 (CAGR/DD). 5-8 platosu al-tut'un 0,51'ini 5/5 pencerede geçiyor."><span class="kicker">EMA trailing stop <span style="opacity:.6;font-weight:400">(0=kapalı)</span></span>
+          <input type="number" id="emaLen" value="0" min="0" max="200" step="1"></label>
+        <label class="fld" title="EMA hangi seriden hesaplansın? TQQQ = tuttuğun enstrüman (daha oynak, kısa EMA gerekir) · QQQ = sinyal enstrümanı (TQQQ-EMA8 ≈ QQQ-EMA10)."><span class="kicker">EMA kaynağı</span>
+          <select id="emaSrc"><option value="trade" selected>TQQQ (tutulan)</option><option value="signal">QQQ (sinyal)</option></select></label>
+        <label class="fld" title="replace = RSI 70 satışı YOK SAYILIR, çıkış yalnız EMA'dan (ölçümde daha iyi) · combine = ikisi birlikte, hangisi önce gelirse."><span class="kicker">EMA çıkış modu</span>
+          <select id="emaMode"><option value="replace" selected>replace — yalnız EMA ile çık</option><option value="combine">combine — RSI veya EMA</option></select></label>
+        <label class="fld" title="pine = katı Pine okuması (ilk aşırı satım alım üretmez) · flat = nakitken ilk aşırı satım da alır."><span class="kicker">Başlangıç kuralı</span>
+          <select id="rsiStart"><option value="flat" selected>flat — ilk aşırı satım da alır</option><option value="pine">pine — katı Pine okuması</option></select></label>
+      </div>
+      <div class="grid" id="rejim-params" style="margin-top:12px;display:none;">
+        <label class="fld" title="QQQ'nun trend filtresi. Şartname: EMA200. Normal alımda QQQ bunun ÜSTÜNDE olmalı; altına inmek normal pozisyon için tek başına çıkış sebebidir."><span class="kicker">QQQ EMA uzunluğu</span>
+          <input type="number" id="rjEma" value="200" min="5" max="400" step="1"></label>
+        <label class="fld" title="Haftalık RSI periyodu (şartname: 14). Haftalık bar QQQ'nun günlük kapanışlarından W-FRI ile kurulur."><span class="kicker">Haftalık RSI uzunluğu</span>
+          <input type="number" id="rjWrsi" value="14" min="2" max="52" step="1"></label>
+        <label class="fld" title="NORMAL alım için gereken en düşük rejim skoru (şartname: %50)."><span class="kicker">Skor — normal giriş ≥</span>
+          <input type="number" id="rjScBuy" value="50" min="0" max="100" step="1"></label>
+        <label class="fld" title="Normal pozisyonun çıkış eşiği (şartname: %30). Girişten KÜÇÜK olmalı — histerezis."><span class="kicker">Skor — normal çıkış &lt;</span>
+          <input type="number" id="rjScExit" value="30" min="0" max="100" step="1"></label>
+        <label class="fld" title="DİP alımı için gereken en düşük skor (şartname: %20)."><span class="kicker">Skor — dip giriş ≥</span>
+          <input type="number" id="rjScDip" value="20" min="0" max="100" step="1"></label>
+        <label class="fld" title="Dip pozisyonunun skor çıkışı (şartname: %10)."><span class="kicker">Skor — dip çıkış &lt;</span>
+          <input type="number" id="rjScDipExit" value="10" min="0" max="100" step="1"></label>
+        <label class="fld" title="Normal alım için gereken haftalık RSI eşiği (şartname: 50)."><span class="kicker">hRSI — normal giriş &gt;</span>
+          <input type="number" id="rjRsiBuy" value="50" min="1" max="99" step="1"></label>
+        <label class="fld" title="Normal pozisyonun RSI çıkışı (şartname: 45). Girişten KÜÇÜK olmalı — 45-50 bandında sürekli al-sat olmasın diye."><span class="kicker">hRSI — normal çıkış &lt;</span>
+          <input type="number" id="rjRsiExit" value="45" min="1" max="99" step="1"></label>
+        <label class="fld" title="DİP alımı için haftalık RSI eşiği (şartname: 40)."><span class="kicker">hRSI — dip giriş &lt;</span>
+          <input type="number" id="rjRsiDip" value="40" min="1" max="99" step="1"></label>
+        <label class="fld" title="Dip pozisyonunda zarar bu yüzdeyi aşarsa çık (şartname: %30)."><span class="kicker">Dip zarar stopu %</span>
+          <input type="number" id="rjDipLoss" value="30" min="1" max="99" step="1"></label>
+        <label class="fld" title="Dip alımından sonra 'toparlanma' penceresi, İŞLEM GÜNÜ (şartname: 60). Toparlanma = fiyatın giriş fiyatının üstüne dönmesi; bu süre dolduğunda hâlâ zarardaysa çıkılır."><span class="kicker">Toparlanma penceresi (gün)</span>
+          <input type="number" id="rjRecov" value="60" min="5" max="500" step="1"></label>
+        <label class="fld" title="Pozisyon bu kâr yüzdesine ulaşınca yarısı satılır (şartname: %100 = giriş fiyatının 2 katı). Pozisyon başına YALNIZ BİR KEZ. 0 = kapalı."><span class="kicker">Yarım satış kârı % <span style="opacity:.6;font-weight:400">(0=kapalı)</span></span>
+          <input type="number" id="rjHalf" value="100" min="0" max="1000" step="10"></label>
+        <label class="fld" title="Rejim skoru kaç günlük ortalamayla yumuşatılsın (şartname: 5). Ham skor 5 ikili faktörden gelir: %0/20/40/60/80/100."><span class="kicker">Skor yumuşatma (gün)</span>
+          <input type="number" id="rjSmooth" value="5" min="1" max="60" step="1"></label>
+        <label class="fld" title="Dip alımı kuralı tamamen kapatılsın mı? Kapatınca yalnız NORMAL alım kalır — dip kuralının katkısını ölçmek için."><span class="kicker">Dip alımı</span>
+          <select id="rjAllowDip"><option value="1" selected>açık (şartname)</option><option value="0">kapalı (yalnız normal)</option></select></label>
+        <label class="fld" title="QQQ EMA200'ü geri aldığında dip pozisyonu NORMAL pozisyona dönsün mü? Şartnamenin harfi 'yalnız EMA200 kuralı yeniden aktif olur' diyor (katı). 'terfi' seçeneği pozisyonu tümüyle normal kurallara bağlar (skor&lt;%30 ve hRSI&lt;45 de çıkış olur)."><span class="kicker">Dip → EMA200 geri alınınca</span>
+          <select id="rjPromote"><option value="0" selected>katı — yalnız EMA200 kuralı döner</option><option value="1">terfi — pozisyon normale geçer</option></select></label>
+      </div>
+      <div class="grid" id="makro-params" style="margin-top:12px;display:none;">
+        <label class="fld" title="Makro serilerin kaynağı. FRED = tam geçmiş (GDPC1·CPIAUCSL·UNRATE·INDPRO·FEDFUNDS), ücretsiz, anahtarsız. FMP = şartnamenin istediği kaynak ama bu planda yalnız son 1-3 gözlemi veriyor; seçersen koşu HATA ile durur (sessizce eksik veriyle çalışmaz)."><span class="kicker">Makro veri kaynağı</span>
+          <select id="mkSource"><option value="fred" selected>FRED — tam geçmiş (çalışır)</option><option value="fmp">FMP — plan geçmiş vermiyor (hata verir)</option></select></label>
+        <label class="fld" title="Pozisyonun büyüklüğünü piyasanın çalkantısına göre ayarlar: ortalık karıştıkça daha az parayla durur. Alım-satım kuralları DEĞİŞMEZ, sadece 'ne kadar parayla' değişir. Tüm geçmişte (2010-2026) ölçüm: KAPALI çukur -%57 · Hafif -%44 · Orta -%37 · Güçlü -%30. Kısa dönemlerde rakamlar farklı olur, sıralama aynı kalır."><span class="kicker">🛡️ Çukur koruması</span>
+          <select id="mkVol" style="font-weight:700;">
+            <option value="0" selected>KAPALI — şartnamenin aslı</option>
+            <option value="50">Hafif — çukuru biraz küçültür</option>
+            <option value="35">Orta ⭐ önerilen — çukuru ~üçte bir azaltır</option>
+            <option value="25">Güçlü — en küçük çukur, getiri en çok düşer</option>
+          </select></label>
+        <label class="fld" title="BİLEŞİK (varsayılan): kâr sermayeye eklenir, sonraki alım büyüyen sermayeyle yapılır — 16 yılda $10.000 → $6,4 milyon. KONTROL: her alım hep BAŞLANGIÇ sermayesiyle yapılır, kâr kenarda birikir. Manşet getirinin ne kadarı bileşik büyümeden, ne kadarı stratejinin kendisinden geliyor görmek için. Nakit başlangıç sermayesinin altına düştüyse elde ne varsa o kadarı girer."><span class="kicker">Sermaye kullanımı</span>
+          <select id="mkBilesik">
+            <option value="1" selected>Bileşik — kâr yeniden yatırılır</option>
+            <option value="0">KONTROL: bileşiksiz — hep başlangıç sermayesi</option>
+          </select></label>
+        <label class="fld" title="Pozisyon boyutu ne sıklıkta düzeltilsin. Küçük sayı = daha sık. %20 ölçümde en iyisi; 16,5 yılda ~130 düzeltme demek."><span class="kicker">Ayar hassasiyeti % <span style="opacity:.6;font-weight:400">(20 önerilir)</span></span>
+          <input type="number" id="mkVolBant" value="20" min="2" max="100" step="5"></label>
+        <div class="fld" style="flex:1 1 100%;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:8px 12px;">
+          <span class="kicker">Kilitli kurallar</span>
+          <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.55;">
+            <b>Ne zaman alır?</b> Hava iyiyse (skor ≥%50, QQQ 200 günlük ortalamanın üstünde, haftalık RSI &gt;50) → <b>normal alım</b>.
+            Sert düşüşte (haftalık RSI &lt;40, skor ≥%20) → <b>dip alımı</b>; burada 200 günlük ortalama şartı aranmaz.<br>
+            <b>Ne zaman satar?</b> Normal pozisyonda: skor %30'un altına düşerse <i>veya</i> QQQ 200 günlük ortalamanın altına inerse <i>veya</i> haftalık RSI 45'in altına düşerse — biri yeterli, tamamını satar.
+            Dip pozisyonunda: skor %10'un altına düşerse <i>veya</i> zarar %30'u geçerse <i>veya</i> 60 günde toparlanmazsa.<br>
+            <b>Kâr alma:</b> pozisyon iki katına çıkarsa yarısı satılır (bir kez).
+            <b>Neden sürekli al-sat yapmaz?</b> Alım ve satım eşikleri farklı (RSI 50/45, skor %50/%30), aradaki boşluk gidip gelmeyi engeller.<br>
+            <b>Haftalık RSI</b> her günün kapanışıyla güncellenir: içinde bulunulan haftanın kapanışı yerine <b>bugünkü kapanış</b> kullanılır — TradingView'de haftalık grafiğe canlı baktığında gördüğün değerin aynısı. Yalnız bugüne kadarki veriyi kullanır, geleceği görmez.
+          </div>
+        </div>
+      </div>
+      <div class="grid" id="usta-params" style="margin-top:12px;display:none;">
+        <label class="fld" title="Pozisyon büyüklüğünü TQQQ'nun 20 günlük oynaklığına bağlar: oran = min(1, hedef/gerçekleşen). Ölçüldü — ızgara %20-%40 arası PLATO (uçurum değil) ve 'sadece daha az tut' kontrol kolunu her seviyede +1,5…+7,7 CAGR puanı geçiyor. KAPALI seçilirse yöntem Makro-5 kurallarına birebir döner."><span class="kicker">Çukur koruması (hedef oynaklık)</span>
+          <select id="usVol">
+            <option value="25">Güçlü — %25 (MaxDD ≈ −%26)</option>
+            <option value="30">Orta-güçlü — %30</option>
+            <option value="35" selected>Dengeli — %35 ⭐ önerilen</option>
+            <option value="40">Hafif — %40</option>
+            <option value="0">KAPALI (Makro-5 gibi tam pozisyon)</option>
+          </select></label>
+        <label class="fld" title="Her dolumda tek yön. 0 → 0,98 · 5 bps → 0,98 · 10 bps → 0,96 CAGR/DD; yöntem maliyete dayanıklı."><span class="kicker">İşlem maliyeti (bps)</span>
+          <select id="usMaliyet">
+            <option value="5" selected>5 bps ⭐ gerçekçi</option>
+            <option value="0">0 — maliyetsiz</option>
+            <option value="10">10 bps (temkinli)</option>
+            <option value="20">20 bps</option>
+          </select></label>
+        <label class="fld" title="Oynaklık hedefi açıkken sermayenin ~%25-35'i nakitte oturur; FRED DTB3 (3 aylık bono) oranıyla ACT/360 faiz işler. Katkısı +0,8 CAGR puanı."><span class="kicker">Nakit faizi</span>
+          <select id="usFaiz">
+            <option value="1" selected>3 aylık bono faizi işler</option>
+            <option value="0">Faiz yok</option>
+          </select></label>
+        <label class="fld" title="BİLEŞİK: kâr sermayeye eklenir. KONTROL: her alım hep başlangıç sermayesiyle yapılır — manşet getirinin ne kadarının bileşik büyümeden geldiğini görmek için."><span class="kicker">Sermaye kullanımı</span>
+          <select id="usBilesik">
+            <option value="1" selected>Bileşik — kâr yeniden yatırılır</option>
+            <option value="0">KONTROL: bileşiksiz</option>
+          </select></label>
+        <div class="fld" style="flex:1 1 100%;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:8px 12px;">
+          <span class="kicker">Neden bu bileşimi? — hepsi ölçüldü</span>
+          <div class="muted" style="font-size:12px;margin-top:4px;">
+          <b>Alınanlar:</b> dip alımı (kapatınca CAGR/DD 0,91→0,58 — en büyük tek bileşen) · belge piyasa skoru (skorsuz tabana +0,17) · yarım satış (+0,02, Sharpe 1,09→1,19) · gelişen hafta okuması (+0,02) · oynaklık hedefleme (MaxDD −%61→−%39).<br>
+          <b>Alınmayanlar:</b> 🔬 Deney-5 seti — ham sayısı en iyi (1,29) ama 65 komşusunun hiçbiri yaklaşamıyor ve oynaklık hedeflemesiyle kötüleşiyor · <i>min(belge,makro)</i> "ikisi de onaylasın" — 1,22 ile en iyi görünüyordu ama operatör genelleşmiyor ve belge eşiğini %60 yapmak 1,18 veriyor, yani kılık değiştirmiş eşik · ertesi-gün-açılış dolumu (4,5-6,7 CAGR puanı yiyor) · 🧭 Rejim-5'in fiyat faktörleri (skorsuz tabanın 0,29 altında).<br>
+          <b style="opacity:.8">Uyarı:</b> oynaklık hedefleme orijinal şartnamede YOKTU, bir EKtir. Faktör seti dış kaynaklı bir belgeden geliyor ve o belge 24 alternatif denediğini yazıyor → seçim yanlılığı devralınmıştır.</div>
+        </div>
+      </div>
+      <div class="grid" id="belge-params" style="margin-top:12px;display:none;">
+        <label class="fld" title="Belge şöyle diyor: 'haftalık sinyal Cuma kapanışında oluşup Pazartesi açılışta uygulanıyor'. Bu, KAPANMIŞ haftalık bar demek — RSI hafta içinde sabit kalır, yalnız Cuma günü güncellenir. Diğer yöntemlerdeki 'her günün kapanışı' okumasıyla kıyaslamak için ikinci seçenek duruyor."><span class="kicker">Haftalık RSI okuması</span>
+          <select id="blWmode">
+            <option value="closed" selected>Kapanmış hafta — Cuma kapanışı (belge)</option>
+            <option value="developing">Gelişen hafta — her günün kapanışı</option>
+          </select></label>
+        <label class="fld" title="Belgede: 'Sinyal kapanışta üretilir, emir ERTESİ GÜN AÇILIŞTA uygulanır.' Diğer yöntemler (Makro-5/Rejim-5) aynı barın kapanışından doldurur. Ölçüldü: ertesi-gün-açılış tek başına 4,5-6,7 CAGR puanı yiyor — testere yıllarında boşluktan alıp boşluğa satmak pahalı."><span class="kicker">Emir dolumu</span>
+          <select id="blDolum">
+            <option value="acilis" selected>Ertesi gün AÇILIŞ (belge)</option>
+            <option value="kapanis">Aynı barın kapanışı (teşhis — diğer yöntemlerin konvansiyonu)</option>
+          </select></label>
+        <label class="fld" title="Belgede 5 bps. Her dolumda tek yön uygulanır (alışa da satışa da). 0 = maliyetsiz (Makro-5 konvansiyonu)."><span class="kicker">İşlem maliyeti (bps)</span>
+          <select id="blMaliyet">
+            <option value="5" selected>5 bps (belge)</option>
+            <option value="0">0 — maliyetsiz</option>
+            <option value="10">10 bps</option>
+            <option value="20">20 bps</option>
+          </select></label>
+        <label class="fld" title="Belgede: 'nakitteyken 3 aylık hazine bonosu getirisi işler.' FRED DTB3, bir önceki kapanışta bilinen oran, geçen takvim günü kadar (ACT/360). Kapatınca nakit hiç faiz işletmez (Makro-5 konvansiyonu)."><span class="kicker">Nakit faizi</span>
+          <select id="blFaiz">
+            <option value="1" selected>3 aylık bono faizi işler (belge)</option>
+            <option value="0">Faiz yok</option>
+          </select></label>
+        <div class="fld" style="flex:1 1 100%;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:8px 12px;">
+          <span class="kicker">Kilitli: kurallar + faktörler</span>
+          <div class="muted" style="font-size:12px;margin-top:4px;">Eşikler ve beş faktör belgeden gelir, elle değiştirilemez. Kaynaklar: <b>HYG</b> ve <b>QQQE</b> temettü-ayarlı (toplam getiri) · FRED <b>DTWEXBGS</b> (1g gecikme) · <b>DFII10</b> (1g) · <b>WALCL/WTREGEN/RRPONTSYD</b> (5g). <b>Skor = yeşil faktör ÷ hesaplanabilir faktör</b>, sonra 5 gün ortalama — QQQE 2012-03-21'de başladığı için ondan önce skor <b>dört</b> faktörle hesaplanır. <span style="opacity:.75">Belgenin yazmadığı üç ayrıntı: maliyet iki yöne de uygulanır · faiz ACT/360 · EMA'nın ilk 200 (DOL'da 100) gözlemi ısınma sayılır. Üçü de ölçüldü, sonucu 1,3 CAGR puanından az değiştiriyor.</span></div>
+        </div>
+      </div>
+      <div class="grid" id="deney-params" style="margin-top:12px;display:none;">
+        <label class="fld" title="BİLEŞİK (varsayılan): kâr sermayeye eklenir, sonraki alım büyüyen sermayeyle yapılır — 16 yılda $10.000 → $6,4 milyon. KONTROL: her alım hep BAŞLANGIÇ sermayesiyle yapılır, kâr kenarda birikir. Manşet getirinin ne kadarı bileşik büyümeden, ne kadarı stratejinin kendisinden geliyor görmek için. Nakit başlangıç sermayesinin altına düştüyse elde ne varsa o kadarı girer."><span class="kicker">Sermaye kullanımı</span>
+          <select id="dyBilesik">
+            <option value="1" selected>Bileşik — kâr yeniden yatırılır</option>
+            <option value="0">KONTROL: bileşiksiz — hep başlangıç sermayesi</option>
+          </select></label>
+                <div class="fld" style="flex:1 1 100%;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:8px 12px;">
+          <span class="kicker">Kilitli: kurallar + faktör seti</span>
+          <div class="muted" style="font-size:12px;margin-top:4px;">Kurallar 🌐 Makro-5 ile birebir aynı. Faktör seti aramanın çıktısıdır, elle değiştirilemez: <b>BAA10Y</b> (kredi farkı, 12ao altında) · <b>CPIAUCSL</b> (enflasyon eğilimin altında) · <b>DGS10</b> (10Y faiz 12ao üstünde değil) · <b>PCEPILFE</b> (çekirdek enflasyon eğilimin altında) · <b>UMCSENT</b> (güven 12ao üstünde). Kaynak <b>FRED</b> (sabit). Haftalık RSI her günün kapanışıyla güncellenir. Başka setlerle denemek için <code>makro_grid18.py</code>.</div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:14px;align-items:center;">
+        <button class="btn" id="run" onclick="runBacktest()" title="Seçili yöntemi koştur. Sonuç: metrikler + sermaye eğrisi + aylık tablo + işlem defteri + sinyal grafiği.">Backtest Çalıştır</button>
+      </div>
+      <div class="hint" id="hint"></div>
+      <div id="errbox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;
+           border:1px solid #ff5d6c;background:rgba(255,93,108,.08);color:#ff9aa4;
+           font-size:12.5px;font-family:ui-monospace,Menlo,monospace;white-space:pre-wrap;"></div>
+    </div>
+
+    <div id="bt-results" class="hide">
+      <div class="card" title="Koşulan yapılandırmanın özeti + ana metrikler.">
+        <div class="muted" id="bt-cfgline" style="font-size:12px;margin-bottom:10px;" title="Evren · tarih · giriş · çıkış · boyutlandırma özeti"></div>
+        <div class="mcards" id="bt-metrics"></div>
+      </div>
+      <div class="card" title="Strateji sermaye eğrisi (yeşil) vs SPY (mavi kesik), zaman içinde.">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <div class="kicker">Sermaye eğrisi</div>
+          <label class="chk" style="font-size:12px;cursor:pointer;" title="Logaritmik Y ekseni: eşit yüzde değişimleri eşit dikey mesafe gösterir → bileşik büyümeyi ve erken/küçük sermaye dönemlerini daha adil okutur."><input type="checkbox" id="eq-log" onchange="renderEqChart()"> Logaritmik</label>
+        </div>
+        <div style="position:relative;height:320px;width:100%;"><canvas id="eqchart"></canvas></div></div>
+
+      <!-- Sinyal grafiği — tek enstrümanlı yöntemlerde (🔔 Sarkaç-14 · 🧭 Rejim-5) görünür -->
+      <div class="card" id="sig-card" style="display:none;" title="Sinyalin ÜRETİLDİĞİ yer: üstte QQQ fiyatı, altta gösterge paneli. Yeşil ▲ = AL, kırmızı ▼ = SAT.">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:8px;">
+          <div class="kicker">Sinyal grafiği — <span id="sig-sub" class="muted" style="font-weight:400;"></span></div>
+          <label class="chk" style="font-size:12px;cursor:pointer;" title="İşlemin yapıldığı enstrümanı (TQQQ) sağ eksende üst üste çiz. Sinyal QQQ'dan gelir ama alım-satım TQQQ'da olur.">
+            <input type="checkbox" id="sig-tqqq" onchange="renderSigCharts()"> TQQQ'yu da göster</label>
+        </div>
+        <div style="position:relative;height:300px;width:100%;"><canvas id="sigprice"></canvas></div>
+        <div style="position:relative;height:190px;width:100%;margin-top:10px;"><canvas id="sigrsi"></canvas></div>
+        <div class="muted" style="font-size:12px;margin-top:8px;" id="sig-note"></div>
+      </div>
+
+      <div class="card" title="İşlemlerin nasıl kapandığının dağılımı: TP=hedef, Kısmi=kısmi kâr, Trail=süren stop, Stop=ilk stop, MA8=MA altı kapanış, Gün-sonu."><div class="kicker" style="margin-bottom:8px;">Çıkış dağılımı</div><div id="bt-outcomes" class="mono"></div></div>
+      <div class="card" id="bt-grid-wrap" style="display:none;" title="Grid-search açıkken: taranan parametre kombinasyonları, ROI'ye göre."><div class="kicker" style="margin-bottom:8px;">Grid-Search (ROI'ye göre)</div><div class="scroll"><table id="bt-grid"></table></div></div>
+      <div class="card" title="Yıl × ay getiri ısı tablosu; sağda yıllık toplam."><div class="kicker" style="margin-bottom:8px;">Aylık getiri (%)</div><div class="scroll"><table id="bt-monthly"></table></div></div>
+      <div class="card" title="Kapanan tüm işlemler: giriş/çıkış tarihi ve fiyatı, P&L, % ve sonuç etiketi."><div class="kicker" style="margin-bottom:8px;">İşlemler (<span id="bt-trade-n">0</span>) <span class="muted" style="font-weight:400;font-size:11px;">— satıra tıkla → giriş/çıkış mum grafiği + o işlemde görülen maks kâr/zarar</span></div><div class="scroll"><table id="bt-trades"></table></div></div>
+      <div class="card" id="bt-trade-chart-card" style="display:none;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:10px;flex-wrap:wrap;">
+          <div class="kicker" id="bt-trade-chart-title">İşlem Grafiği</div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span id="bt-trade-chart-meta" class="mono muted" style="font-size:11px;"></span>
+            <label class="mono muted" style="font-size:11px;display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;" title="Mumları Heikin Ashi olarak çiz (görsel; trade mantığını değiştirmez)">
+              <input type="checkbox" id="bt-ha-toggle" onchange="toggleHA(this.checked)"> Heikin Ashi</label>
+          </div>
+        </div>
+        <div style="height:340px;position:relative;"><canvas id="bt-trade-canvas"></canvas></div>
+        <div class="mono muted" style="font-size:10px;margin-top:6px;">
+          <span style="color:#27c281;">▲ ALIŞ</span> · <span style="color:#f5b14c;">◆ kısmi satış</span> · <span style="color:#f5b14c;">● AÇIK pozisyon</span> · <span style="color:#5aa2ff;">▼ TAM SATIŞ</span> · <span id="bt-candle-legend">yeşil/kırmızı mum = Heikin Ashi yön · hacim = gerçek gün</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== QSWING ===================== -->
+
+  <div class="foot">TQQQ Rejim Lab · server.py · Bu bir strateji tasarım ve test aracıdır, yatırım tavsiyesi değildir · Geçmiş performans gelecek getiriyi garanti etmez · Kaldıraçlı ETF'ler sermayenin tamamının kaybına yol açabilir.</div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+function showTab(t){
+  $('tab-bt').classList.toggle('active', t==='bt');
+  $('tab-qs').classList.toggle('active', t==='qs');
+  $('panel-bt').classList.toggle('hide', t!=='bt');
+}
+// script body sonunda çalışıyorsa DOMContentLoaded ÇOKTAN geçmiş olabilir → doğrudan çağır
+if(document.readyState === 'loading'){
+  document.addEventListener('DOMContentLoaded', ()=>{ try{ onMethodChange(); }catch(e){} });
+} else { try{ onMethodChange(); }catch(e){} }
+
+// ═════════ Yöntem seçimi ═════════
+// Altı yöntem de tek enstrümanlıdır: sinyal QQQ, işlem TQQQ.
+// Her birinin kendi parametre paneli var; ortak alanlar dönem/tarih aralığı.
+function curMethod(){ const m=$('method'); return (m && m.value) || 'usta'; }
+function isSarkac(){ return curMethod()==='sarkac'; }
+function isRejim(){ return curMethod()==='rejim'; }
+function isMakro(){ return curMethod()==='makro'; }
+function isDeney(){ return curMethod()==='deney'; }
+function isBelge(){ return curMethod()==='belge'; }
+function isUsta(){ return curMethod()==='usta'; }
+function onMethodChange(){
+  const mth = curMethod();
+  $('desc-sarkac').style.display = mth==='sarkac' ? '' : 'none';
+  if($('desc-rejim')) $('desc-rejim').style.display = mth==='rejim' ? '' : 'none';
+  if($('desc-makro')) $('desc-makro').style.display = mth==='makro' ? '' : 'none';
+  if($('desc-deney')) $('desc-deney').style.display = mth==='deney' ? '' : 'none';
+  if($('desc-belge')) $('desc-belge').style.display = mth==='belge' ? '' : 'none';
+  if($('desc-usta')) $('desc-usta').style.display = mth==='usta' ? '' : 'none';
+  $('sarkac-params').style.display = mth==='sarkac' ? '' : 'none';
+  if($('rejim-params')) $('rejim-params').style.display = mth==='rejim' ? '' : 'none';
+  if($('makro-params')) $('makro-params').style.display = mth==='makro' ? '' : 'none';
+  if($('deney-params')) $('deney-params').style.display = mth==='deney' ? '' : 'none';
+  if($('belge-params')) $('belge-params').style.display = mth==='belge' ? '' : 'none';
+  if($('usta-params')) $('usta-params').style.display = mth==='usta' ? '' : 'none';
+  $('run').title = mth==='sarkac' ? '🔔 Sarkaç-14 yöntemini seçili dönemde koştur (QQQ sinyali → TQQQ işlemi).'
+                 : mth==='rejim'  ? '🧭 Rejim-5 yöntemini seçili dönemde koştur (QQQ rejim skoru → TQQQ işlemi).'
+                 : mth==='makro'  ? '🌐 Makro-5 yöntemini seçili dönemde koştur (makro rejim skoru → TQQQ, kurallar kilitli, maliyet yok).'
+                 : mth==='deney'  ? '🔬 Deney-5 yöntemini seçili dönemde koştur (aramanın kazanan makro seti → TQQQ, DENEYSEL).'
+                 : mth==='usta'   ? '🏆 Usta-5 yöntemini seçili dönemde koştur (ölçümle seçilmiş bileşimi → TQQQ, oynaklık hedefli).'
+                 : mth==='belge'  ? '🧾 Belge-5 yöntemini seçili dönemde koştur (belgedeki 5 faktör + ertesi gün açılış dolumu + 5 bps + nakit faizi).'
+                 : '🧭 Seçili yöntemi bu dönemde koştur.';
+}
+
+// 🧭 Rejim-5 payload'ı. Eşik doğrulaması SUNUCUDA da var (histerezis koruması);
+// buradaki clamp yalnız kullanıcıyı erken uyarmak için.
+function rjNum(id, def, lo, hi){
+  const el=$(id); if(!el) return def;
+  const v = parseFloat(el.value);
+  if(!isFinite(v)) return def;
+  return Math.max(lo, Math.min(hi, v));
+}
+function buildRejimPayload(){
+  const p = {
+    ema_len:        rjNum('rjEma', 200, 5, 400),
+    wrsi_len:       rjNum('rjWrsi', 14, 2, 52),
+    weekly_mode:    'developing',   // haftalık RSI her günün kapanışıyla güncellenir (tek seçenek)
+    score_buy:      rjNum('rjScBuy', 50, 0, 100),
+    score_exit:     rjNum('rjScExit', 30, 0, 100),
+    score_dip:      rjNum('rjScDip', 20, 0, 100),
+    score_dip_exit: rjNum('rjScDipExit', 10, 0, 100),
+    rsi_buy:        rjNum('rjRsiBuy', 50, 1, 99),
+    rsi_exit:       rjNum('rjRsiExit', 45, 1, 99),
+    rsi_dip:        rjNum('rjRsiDip', 40, 1, 99),
+    dip_loss_stop:  rjNum('rjDipLoss', 30, 1, 99),
+    recovery_days:  rjNum('rjRecov', 60, 5, 500),
+    half_gain:      rjNum('rjHalf', 100, 0, 1000),
+    smooth:         rjNum('rjSmooth', 5, 1, 60),
+    allow_dip:      ($('rjAllowDip') ? $('rjAllowDip').value==='1' : true),
+    dip_promote:    ($('rjPromote') ? $('rjPromote').value==='1' : false),
+    period: $('period').value,
+  };
+  const sd=$('start').value, ed=$('end').value;
+  if(sd && ed){ p.start_date=sd; p.end_date=ed; }
+  return p;
+}
+
+function buildSarkacPayload(){
+  const p = {
+    rsi_length: Math.max(2, Math.min(100, parseInt($('rsiLen').value||'14',10))),
+    rsi_overbought: Math.max(51, Math.min(100, parseInt($('rsiOB').value||'70',10))),
+    rsi_oversold: Math.max(1, Math.min(49, parseInt($('rsiOS').value||'30',10))),
+    start_mode: $('rsiStart').value || 'flat',
+    signal_mode: $('rsiSigMode') ? ($('rsiSigMode').value || 'touch') : 'touch',
+    ema_len: $('emaLen') ? Math.max(0, Math.min(200, parseInt($('emaLen').value||'0',10))) : 0,
+    ema_src: $('emaSrc') ? ($('emaSrc').value || 'trade') : 'trade',
+    ema_mode: $('emaMode') ? ($('emaMode').value || 'replace') : 'replace',
+    period: $('period').value,
+  };
+  const sd=$('start').value, ed=$('end').value;
+  if(sd && ed){ p.start_date=sd; p.end_date=ed; }
+  return p;
+}
+
+// 🌐 Makro-5: kurallar kilitli — payload'da yalnız kaynak, RSI okuması ve dönem var.
+function buildMakroPayload(){
+  const p = {
+    macro_source: ($('mkSource') && $('mkSource').value) || 'fred',
+    weekly_mode:  'developing',   // her günün kapanışıyla güncellenen haftalık RSI (tek seçenek)
+    // 🛡️ oynaklık hedefleme (0 = kapalı, şartnamenin aslı)
+    vol_hedef:    $('mkVol') ? Math.max(0, Math.min(200, parseFloat($('mkVol').value||'0')||0)) : 0,
+    vol_bant:     $('mkVolBant') ? Math.max(2, Math.min(100, parseFloat($('mkVolBant').value||'20')||20))/100 : 0.20,
+    // "dip alımları muaf" seçeneği arayüzden KALDIRILDI: ölçümde zararlı
+    // (çukur -%37 → -%60) ve kafa karıştırıyordu. API'de duruyor (vol_dip_tam).
+    vol_dip_tam:  false,
+    bilesik:      ($('mkBilesik') ? $('mkBilesik').value === '1' : true),
+    period: $('period').value,
+  };
+  const sd=$('start').value, ed=$('end').value;
+  if(sd && ed){ p.start_date=sd; p.end_date=ed; }
+  return p;
+}
+
+// 🔬 Deney-5: faktör seti ROTAYA gömülü (/api/deney), gövdeden seçilemez.
+function buildDeneyPayload(){
+  const p = { weekly_mode: 'developing',   // her günün kapanışıyla güncellenen haftalık RSI
+              bilesik: ($('dyBilesik') ? $('dyBilesik').value === '1' : true),
+              period: $('period').value };
+  const sd=$('start').value, ed=$('end').value;
+  if(sd && ed){ p.start_date=sd; p.end_date=ed; }
+  return p;
+}
+
+// 🏆 Usta-5: kurallar ve faktörler kilitli; yalnız ölçülmüş ayarlar seçilebilir.
+function buildUstaPayload(){
+  const p = { vol_hedef:   ($('usVol') ? parseFloat($('usVol').value) : 35),
+              maliyet_bps: ($('usMaliyet') ? parseFloat($('usMaliyet').value) : 5),
+              nakit_faiz:  ($('usFaiz') ? $('usFaiz').value === '1' : true),
+              bilesik:     ($('usBilesik') ? $('usBilesik').value === '1' : true),
+              weekly_mode: 'developing',   // ölçümle seçildi, sabit
+              period: $('period').value };
+  const sd=$('start').value, ed=$('end').value;
+  if(sd && ed){ p.start_date=sd; p.end_date=ed; }
+  return p;
+}
+
+// 🧾 Belge-5: eşikler ve faktörler kilitli; yalnız belgenin motor ayarları seçilebilir.
+function buildBelgePayload(){
+  const p = { weekly_mode: ($('blWmode') ? $('blWmode').value : 'closed'),
+              dolum:       ($('blDolum') ? $('blDolum').value : 'acilis'),
+              maliyet_bps: ($('blMaliyet') ? parseFloat($('blMaliyet').value) : 5),
+              nakit_faiz:  ($('blFaiz') ? $('blFaiz').value === '1' : true),
+              period: $('period').value };
+  const sd=$('start').value, ed=$('end').value;
+  if(sd && ed){ p.start_date=sd; p.end_date=ed; }
+  return p;
+}
+
+function renderEqChart(){
+  if(!eqLabels.length) return;
+  const logEl=$('eq-log'), log = logEl && logEl.checked;
+  if(eqChart) eqChart.destroy();
+  const yfmt = v => '$'+(v>=1000? (v/1000).toFixed(0)+'k' : v.toFixed(0));
+  eqChart=new Chart($('eqchart'),{type:'line',data:{labels:eqLabels,datasets:[
+    {label:'Strateji',data:eqStrat,borderColor:'#27c281',borderWidth:1.6,pointRadius:0,tension:.1,spanGaps:true},
+    {label:benchLabel,data:eqSpy,borderColor:'#5aa2ff',borderWidth:1.2,pointRadius:0,tension:.1,borderDash:[4,3],spanGaps:true}]},
+    options:{responsive:true,maintainAspectRatio:false,interaction:{intersect:false,mode:'index'},
+      plugins:{legend:{labels:{color:'#8a95ad'}},
+        tooltip:{callbacks:{label:c=>c.dataset.label+': $'+Math.round(c.parsed.y).toLocaleString('en-US')}}},
+      scales:{x:{ticks:{color:'#8a95ad',maxTicksLimit:8,maxRotation:0,autoSkip:true},grid:{color:'#1c2531'}},
+              y:{type: log?'logarithmic':'linear',
+                 ticks:{color:'#8a95ad', callback:yfmt},grid:{color:'#1c2531'}}}}});
+}
+// ═════════ Görünür hata bildirimi ═════════
+// Sessiz JS hatası "çalışmıyor" gibi görünür. Hata artık sayfada, düğmenin
+// altında, satır numarasıyla birlikte gösterilir.
+// Sayfanın yüklendiği andaki sürüm damgası (Last-Modified → epoch sn)
+const PAGE_MTIME = (function(){
+  const v = Date.parse(document.lastModified);
+  return isNaN(v) ? 0 : Math.floor(v/1000);
+})();
+
+function showErr(msg){
+  const b=$('errbox'); if(!b) return;
+  b.style.display=''; b.textContent=msg;
+}
+function clearErr(){ const b=$('errbox'); if(b){ b.style.display='none'; b.textContent=''; } }
+window.addEventListener('error', e=>{
+  showErr('JS HATASI: '+(e.message||'?')+'\n  '+(e.filename||'')+':'+(e.lineno||'?')+':'+(e.colno||'?'));
+});
+window.addEventListener('unhandledrejection', e=>{
+  showErr('YAKALANMAYAN PROMISE: '+((e.reason&&e.reason.message)||e.reason||'?'));
+});
+
+const F=(x,d=2)=> (x==null||isNaN(x))?'—':Number(x).toLocaleString('tr-TR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const Fp=(x,d=1)=> (x==null||isNaN(x))?'—':((x>=0?'+':'')+Number(x).toLocaleString('tr-TR',{minimumFractionDigits:d,maximumFractionDigits:d})+'%');
+
+// ═════════ İşlem mum grafiği (AL → kısmi TP → tam SAT) ═════════
+let btTradesBT=[], btPeriodBT='2y';
+let HA_CHART=(localStorage.getItem('haChart')!=='0');   // varsayılan: Heikin Ashi AÇIK
+// Heikin Ashi (SADECE GÖRSEL; trade/veri/skor mantığını ETKİLEMEZ)
+function toHeikinAshi(bars){
+  const out=[]; let pO=null,pC=null;
+  for(let i=0;i<bars.length;i++){ const b=bars[i];
+    const haC=(b.open+b.high+b.low+b.close)/4;
+    const haO=(pO===null)?(b.open+b.close)/2:(pO+pC)/2;
+    out.push({...b,open:haO,high:Math.max(b.high,haO,haC),low:Math.min(b.low,haO,haC),close:haC});
+    pO=haO; pC=haC; }
+  return out;
+}
+function haIfOn(bars){ return HA_CHART?toHeikinAshi(bars):bars; }
+
+// "2020-03-23" veya "AÇIK (2026-08-21)" → "2020-03-23"
+function btISO(x){ const m=String(x==null?'':x).match(/\d{4}-\d{2}-\d{2}/); return m?m[0]:null; }
+
+// Aynı pozisyonun (symbol+entry_date) tüm bacaklarını birleştir: ALIŞ + kısmi TP + tam SATIŞ
+function btMergeTrade(t){
+  const sibs=btTradesBT.filter(x=>x.symbol===t.symbol && x.entry_date===t.entry_date);
+  // Kısmi bacak tespiti: motorlar açık `partial` bayrağı yollar. 'PARTIAL'
+  // etiketi eski bir sözleşmeden kalma; geriye dönük uyum için korundu.
+  const kismi=x=>x.partial===true||x.outcome==='PARTIAL';
+  const partial=sibs.find(kismi);
+  const finalT=sibs.find(x=>!kismi(x))||t;
+  const total=sibs.reduce((s,x)=>s+(x.pnl||0),0);
+  return {...finalT,
+    partial_date: partial?partial.exit_date:null,
+    partial_price:partial?partial.exit:null,
+    partial_pct:  partial?partial.pnl_pct:null,
+    total_pnl: sibs.length>1?total:(finalT.pnl||0)};
+}
+
+async function showTrade(idx){
+  const t0=btTradesBT[idx]; if(!t0) return;
+  const t=btMergeTrade(t0);
+  const card=$('bt-trade-chart-card'); card.style.display='';
+  $('bt-trade-chart-title').textContent=`🕯️ ${t.symbol} — ${t.outcome}${t.partial_price!=null?' (+ kısmi TP)':''}`;
+  $('bt-trade-chart-meta').textContent='OHLCV yükleniyor…';
+  card.scrollIntoView({behavior:'smooth',block:'nearest'});
+  try{
+    // Grafiği işlemin GERÇEK tarih penceresi etrafında çek (period değil) — eski/el-ile
+    // tarihli backtest'lerde işaretlerin yanlış yere düşmesini önler.
+    const shift=(iso,days)=>{ const d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+days); return d.toISOString().slice(0,10); };
+    // AÇIK pozisyonda exit_date "AÇIK (2026-08-21)" biçimindedir; ham hâliyle
+    // Date'e verilince "Invalid time value" atıp grafiği tamamen öldürüyordu.
+    const gISO=btISO(t.entry_date), cISO=btISO(t.exit_date)||gISO;
+    if(!gISO) throw new Error('işlem tarihi okunamadı');
+    const frm=shift(gISO,-60), to=shift(cISO,35);
+    const r=await fetch(`/api/history/${encodeURIComponent(t.symbol)}?from=${frm}&to=${to}`);
+    const data=await r.json();
+    if(!r.ok||data.error||!data.bars) throw new Error(data.error||('HTTP '+r.status));
+    const tp=t.partial_price!=null?`TP ${t.partial_date} $${F(t.partial_price)} (${Fp(t.partial_pct)}, %50) → `:'';
+    const uc = (t.mfe_pct==null&&t.mae_pct==null) ? ''
+      : ` · işlem boyunca görülen maks kâr ${t.mfe_pct==null?'—':Fp(t.mfe_pct)} · maks zarar ${t.mae_pct==null?'—':Fp(t.mae_pct)}`;
+    $('bt-trade-chart-meta').textContent=
+      `AL ${t.entry_date} $${F(t.entry)} → ${tp}SAT ${t.exit_date} $${F(t.exit)} (${Fp(t.pnl_pct)}) · Toplam K/Z ${(t.total_pnl>=0?'+':'')+Math.round(t.total_pnl)}$` + uc;
+    btLastBars=data.bars; btLastTrade=t;
+    const ha=$('bt-ha-toggle'); if(ha) ha.checked=HA_CHART;
+    drawTradeCandles($('bt-trade-canvas'),data.bars,t);
+  }catch(e){ $('bt-trade-chart-meta').textContent='Grafik verisi alınamadı: '+e.message; }
+}
+
+let btLastBars=null, btLastTrade=null;
+function toggleHA(on){
+  HA_CHART=!!on; localStorage.setItem('haChart',HA_CHART?'1':'0');
+  const lg=$('bt-candle-legend');
+  if(lg) lg.textContent=HA_CHART?'yeşil/kırmızı mum = Heikin Ashi yön · hacim = gerçek gün':'yeşil mum = yükseliş günü, kırmızı = düşüş';
+  if(btLastBars&&btLastTrade) drawTradeCandles($('bt-trade-canvas'),btLastBars,btLastTrade);
+}
+
+function drawTradeCandles(canvas,bars,trade){
+  const dpr=window.devicePixelRatio||1;
+  const cssW=canvas.parentElement.clientWidth, cssH=canvas.parentElement.clientHeight;
+  canvas.width=cssW*dpr; canvas.height=cssH*dpr; canvas.style.width=cssW+'px'; canvas.style.height=cssH+'px';
+  const ctx=canvas.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,cssW,cssH);
+  const G='#27c281',R='#ff5d6c',B='#5aa2ff',A='#f5b14c',M='#8a95ad',BD='#243046';
+  const dates=bars.map(b=>b.date);
+  const gD=btISO(trade.entry_date), cD=btISO(trade.exit_date), pD=btISO(trade.partial_date);
+  const acik=/AÇIK/i.test(String(trade.exit_date));      // hâlâ elde olan pozisyon
+  let ei=dates.indexOf(gD), xi=dates.indexOf(cD);
+  if(ei<0&&gD) ei=dates.findIndex(d=>d>=gD);
+  if(xi<0&&cD) xi=dates.findIndex(d=>d>=cD);
+  if(ei<0) ei=0; if(xi<0) xi=bars.length-1;
+  let pi=-1; if(pD){ pi=dates.indexOf(pD); if(pi<0) pi=dates.findIndex(d=>d>=pD); }
+  const s=Math.max(0,ei-25), e=Math.min(bars.length-1,xi+12);
+  const sub=bars.slice(s,e+1), hsub=haIfOn(bars).slice(s,e+1);
+  if(!sub.length) return;
+  const eIdx=ei-s, xIdx=xi-s, pIdx=(pi>=0)?pi-s:-1;
+  let pmin=Infinity,pmax=-Infinity,vmax=0;
+  for(const b of sub){ pmin=Math.min(pmin,b.low); pmax=Math.max(pmax,b.high); vmax=Math.max(vmax,b.volume||0); }
+  [trade.entry,trade.exit,trade.partial_price].forEach(p=>{ if(p!=null){ pmin=Math.min(pmin,p); pmax=Math.max(pmax,p);} });
+  const pad=(pmax-pmin)*0.08||1; pmin-=pad; pmax+=pad;
+  const padL=8,padR=58,padT=10,padB=22, volH=cssH*0.16, priceH=cssH-padT-padB-volH, chartW=cssW-padL-padR;
+  const n=sub.length, step=chartW/n, bw=Math.max(1.5,step*0.62);
+  const yP=p=>padT+(pmax-p)/(pmax-pmin)*priceH;
+  const yV=v=>(padT+priceH+volH)-(v/(vmax||1))*volH;
+  const xC=i=>padL+(i+0.5)*step;
+  ctx.font='10px ui-monospace, monospace'; ctx.textBaseline='middle';
+  for(let g=0;g<=4;g++){ const p=pmin+(pmax-pmin)*g/4, y=yP(p);
+    ctx.strokeStyle=BD; ctx.globalAlpha=0.5; ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(padL+chartW,y); ctx.stroke(); ctx.globalAlpha=1;
+    ctx.fillStyle=M; ctx.textAlign='left'; ctx.fillText('$'+p.toFixed(2),padL+chartW+4,y); }
+  // YOĞUN PENCERE: TQQQ rejim yöntemlerinde pozisyon aylarca/yıllarca taşınır.
+  // 180 bardan sonra mum gövdesi 2-3 piksele iner ve grafik okunmaz olur →
+  // yüksek/düşük bandı + kapanış çizgisine geçilir. İşaretler aynı kalır.
+  const cizgiModu = n>180;
+  if(cizgiModu){
+    ctx.fillStyle='#5aa2ff'; ctx.globalAlpha=0.13; ctx.beginPath();
+    for(let i=0;i<n;i++){ const x=xC(i); i?ctx.lineTo(x,yP(sub[i].high)):ctx.moveTo(x,yP(sub[i].high)); }
+    for(let i=n-1;i>=0;i--) ctx.lineTo(xC(i),yP(sub[i].low));
+    ctx.closePath(); ctx.fill(); ctx.globalAlpha=1;
+    ctx.fillStyle=M; ctx.globalAlpha=0.22;
+    for(let i=0;i<n;i++){ const x=xC(i); ctx.fillRect(x-bw/2,yV(sub[i].volume||0),bw,(padT+priceH+volH)-yV(sub[i].volume||0)); }
+    ctx.globalAlpha=1;
+    ctx.strokeStyle=(sub[n-1].close>=sub[0].close)?G:R; ctx.lineWidth=1.6; ctx.beginPath();
+    for(let i=0;i<n;i++){ const x=xC(i); i?ctx.lineTo(x,yP(sub[i].close)):ctx.moveTo(x,yP(sub[i].close)); }
+    ctx.stroke(); ctx.lineWidth=1;
+  } else {
+    for(let i=0;i<n;i++){ const b=sub[i],hb=hsub[i],x=xC(i);
+      const colV=(b.close>=b.open)?G:R, col=(hb.close>=hb.open)?G:R;
+      ctx.fillStyle=colV; ctx.globalAlpha=0.25; ctx.fillRect(x-bw/2,yV(b.volume||0),bw,(padT+priceH+volH)-yV(b.volume||0)); ctx.globalAlpha=1;
+      ctx.strokeStyle=col; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x,yP(hb.high)); ctx.lineTo(x,yP(hb.low)); ctx.stroke();
+      const yo=yP(hb.open),yc=yP(hb.close); ctx.fillStyle=col; ctx.fillRect(x-bw/2,Math.min(yo,yc),bw,Math.max(1,Math.abs(yc-yo))); } }
+  const hl=(price,color,dash)=>{ ctx.strokeStyle=color; ctx.setLineDash(dash); ctx.globalAlpha=0.7; ctx.beginPath(); ctx.moveTo(padL,yP(price)); ctx.lineTo(padL+chartW,yP(price)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha=1; };
+  hl(trade.entry,G,[4,3]);
+  if(trade.partial_price!=null) hl(trade.partial_price,A,[3,3]);
+  hl(trade.exit,B,[4,3]);
+  // ▲ ALIŞ
+  const exC=xC(eIdx),eyP=yP(trade.entry); ctx.fillStyle=G; ctx.beginPath(); ctx.moveTo(exC,eyP+14); ctx.lineTo(exC-6,eyP+24); ctx.lineTo(exC+6,eyP+24); ctx.closePath(); ctx.fill(); ctx.textAlign='center'; ctx.fillText('AL',exC,eyP+32);
+  // ◆ TP
+  if(trade.partial_price!=null&&pIdx>=0&&pIdx<n){ const tx=xC(pIdx),tyP=yP(trade.partial_price); ctx.fillStyle=A; ctx.beginPath(); ctx.moveTo(tx,tyP-22); ctx.lineTo(tx-7,tyP-13); ctx.lineTo(tx,tyP-4); ctx.lineTo(tx+7,tyP-13); ctx.closePath(); ctx.fill(); ctx.textAlign='center'; ctx.fillText('TP',tx,tyP-27); }
+  // ▼ TAM SAT
+  const sxC=xC(xIdx),syP=yP(trade.exit); ctx.fillStyle=acik?A:B;
+  if(acik){ ctx.beginPath(); ctx.arc(sxC,syP-19,5,0,6.284); ctx.fill(); }
+  else { ctx.beginPath(); ctx.moveTo(sxC,syP-14); ctx.lineTo(sxC-6,syP-24); ctx.lineTo(sxC+6,syP-24); ctx.closePath(); ctx.fill(); }
+  ctx.textAlign='center';
+  ctx.fillText(acik?'AÇIK':(trade.partial_price!=null?'TAM SAT':'SAT'),sxC,syP-30);
+  ctx.fillStyle=M; ctx.textAlign='center';
+  [0,Math.floor(n/2),n-1].forEach(i=>ctx.fillText(sub[i].date.slice(5),xC(i),cssH-8));
+}
+
+async function runBacktest(){
+  const btn=$('run'); btn.disabled=true; const old=btn.textContent; btn.textContent='Çalışıyor…';
+  $('hint').textContent = isSarkac() ? 'QQQ RSI hesaplanıyor, TQQQ üzerinde simülasyon koşuyor…'
+                                    : 'Veri (FMP) indiriliyor, simülasyon koşuyor…';
+  clearErr();
+  try{
+    if(typeof Chart === 'undefined'){
+      throw new Error('Chart.js yüklenemedi (cdn.jsdelivr.net engelli/erişilemiyor olabilir). '
+        + 'Grafikler olmadan sonuç çizilemez.');
+    }
+    const mth = curMethod();
+    const url = mth==='sarkac' ? '/api/sarkac' : mth==='rejim' ? '/api/rejim'
+              : mth==='makro'  ? '/api/makro'  : mth==='deney' ? '/api/deney'
+              : mth==='belge'  ? '/api/belge'
+              : mth==='usta'   ? '/api/usta'
+              : '/api/backtest';
+    const payload = mth==='sarkac' ? buildSarkacPayload()
+                  : mth==='rejim'  ? buildRejimPayload()
+                  : mth==='makro'  ? buildMakroPayload()
+                  : mth==='deney'  ? buildDeneyPayload()
+                  : mth==='belge'  ? buildBelgePayload()
+                  : mth==='usta'   ? buildUstaPayload()
+                  : buildPayload();
+    const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(!r.ok && r.status!==200 && r.status!==502){ throw new Error('sunucu HTTP '+r.status); }
+    const d = await r.json();
+    if(d.error){ throw new Error('sunucu: '+d.error); }
+    // BAYAT SEKME: sayfa yüklendikten sonra backtest.html değiştiyse, sekmedeki
+    // JS eskidir ve sessizce yanlış davranabilir. Sunucu diskteki mtime'ı döner.
+    if(d.ui_mtime && PAGE_MTIME && Math.abs(d.ui_mtime - PAGE_MTIME) > 2){
+      showErr('⚠️ SAYFA ESKİ — arayüz sunucudaki sürümden farklı.\n'
+        + '   Ctrl+Shift+R ile sert yenile, sonra tekrar dene.\n'
+        + '   (sekme: '+new Date(PAGE_MTIME*1000).toLocaleString('tr-TR')
+        + ' · sunucu: '+new Date(d.ui_mtime*1000).toLocaleString('tr-TR')+')');
+    }
+    renderBacktest(d);
+    $('hint').textContent='';
+  }catch(e){
+    $('hint').textContent='HATA: '+e.message;
+    showErr('HATA: '+e.message+(e.stack?('\n'+e.stack.split('\n').slice(0,4).join('\n')):''));
+  }
+  finally{ btn.disabled=false; btn.textContent=old; }
+}
+
+function renderBacktest(d){
+  $('bt-results').classList.remove('hide');
+  const c=d.config, m=d.metrics;
+  benchLabel = d.bench_label || 'SPY';
+  if(c.method === 'sarkac'){ renderSarkac(d); return; }
+  if(c.method === 'rejim' || c.method === 'makro' || c.method === 'deney' || c.method === 'belge' || c.method === 'usta'){ renderRejim(d); return; }
+function renderSarkac(d){
+  const c=d.config, m=d.metrics;
+  $('bt-cfgline').textContent =
+    `🔔 Sarkaç-14 · sinyal ${c.signal_sym} RSI(${c.rsi_length}) → işlem ${c.trade_sym}`
+    + ` · AL ≤${c.rsi_oversold} · SAT ≥${c.rsi_overbought}`
+    + ` · ${c.start}→${c.end}` + (c.date_range?' (el ile aralık)':' · '+c.period)
+    + ` · sinyal: ${c.signal_mode==='exit'?'bölgeden ÇIKIŞTA':'bölgeye GİRİŞTE (Pine)'}`
+    + (c.ema_len ? ` · 🛑 EMA${c.ema_len} trailing (${c.ema_src==='signal'?'QQQ':'TQQQ'}, ${c.ema_mode})` : '')
+    + ` · tam pozisyon, kapanıştan · başlangıç: ${c.start_mode}`;
+
+  const cls=x=>x>=0?'pos':'neg';
+  $('bt-metrics').innerHTML = [
+    ['ROI', Fp(m.roi), cls(m.roi), 'Toplam getiri (bileşik).'],
+    ['CAGR', Fp(m.cagr), cls(m.cagr), 'Yıllık bileşik getiri — çok yıllı kıyasın doğru ölçüsü.'],
+    [benchLabel+' CAGR', Fp(m.bench_cagr), cls(m.bench_cagr), 'Aynı dönemde QQQ (piyasa) al-tut yıllık bileşik getirisi — kıyas.'],
+    ['Max DD', Fp(m.max_dd), 'neg', 'En büyük tepe→dip düşüş. TQQQ 3× kaldıraçlıdır.'],
+    ['CAGR/DD', F(m.cagr_dd), cls((m.cagr_dd||0)-(m.bench_cagr_dd||0)),
+     'Risk-ayarlı: yıllık getiri ÷ en derin çukur. Kıyas: '+F(m.bench_cagr_dd)+' (QQQ al-tut).'],
+    ['Sharpe', F(m.sharpe), cls((m.sharpe||0)-(m.bench_sharpe||0)),
+     'Kıyas: '+F(m.bench_sharpe)+' (QQQ al-tut).'],
+    ['İşlem', m.trades, '', 'Toplam işlem (açık pozisyon dahil).'],
+    ['Piyasada', (m.exposure==null?'—':m.exposure+'%'), '', 'Sermayenin piyasada olduğu gün oranı; kalanı nakit.'],
+    ['İsabet', (m.win_rate==null?'—':m.win_rate+'%'), '', 'Kazanan işlem oranı.'],
+    ['Son $', '$'+F(m.final,0), cls(m.final-m.initial), 'Dönem sonu sermaye.'],
+  ].map(([l,v,k,t])=>`<div class="mc" title="${t}"><div class="v ${k}">${v}</div><div class="l">${l}</div></div>`).join('');
+
+  eqLabels=d.equity.map(e=>e.date); eqStrat=d.equity.map(e=>e.equity); eqSpy=d.equity.map(e=>e.spy);
+  try{ renderEqChart(); }catch(e){ showErr('sermaye eğrisi çizilemedi: '+e.message); }
+
+  // sinyal grafiği — çizim hatası TABLOLARI ÖLDÜRMESİN (izole)
+  if(d.chart){
+    SIG = Object.assign({}, d.chart, {len:c.rsi_length});
+    $('sig-card').style.display='';
+    $('sig-sub').textContent = `${c.signal_sym} fiyatı + RSI(${c.rsi_length}) · `
+      + `${d.chart.n_buy} AL / ${d.chart.n_sell} SAT sinyali`;
+    $('sig-note').innerHTML = (c.signal_mode==='exit'
+        ? `Yeşil ▲ = RSI ${c.rsi_oversold} bölgesinden YUKARI döndüğü bar (AL) · kırmızı ▼ = `
+          + `${c.rsi_overbought} bölgesinden AŞAĞI döndüğü bar (SAT).`
+        : `Yeşil ▲ = RSI'ın ≤ ${c.rsi_oversold} olduğu <b>İLK</b> bar (AL) · kırmızı ▼ = `
+          + `≥ ${c.rsi_overbought} olduğu <b>İLK</b> bar (SAT).`)
+      + ` Sinyal <b>${c.signal_sym}</b>'dan üretilir, işlem <b>${c.trade_sym}</b>'da yapılır.`
+      + ` İki uç arasında sinyal yoktur — histerezis, arka arkaya gelen aşırı barlar tekrar tetiklemez.`
+      + (c.ema_len ? `<br><span style="opacity:.8">🛑 <b>EMA${c.ema_len} trailing stop açık</b> `
+          + `(${c.ema_src==='signal'?'QQQ':'TQQQ'} üzerinden, kesikli sarı çizgi). Stop <b>kurulma `
+          + `şartlıdır</b>: fiyat EMA'nın üstüne kapanana kadar pasif, sonra EMA altı kapanışta satar. `
+          + `${c.ema_mode==='replace'?'RSI 70 satışı devre dışı.':'RSI 70 veya EMA — hangisi önce gelirse.'}`
+          + `</span>` : '')
+      + `<br><span style="opacity:.8">Sinyal sayısı az geliyorsa: kaynak Pine göstergesinin `
+      + `varsayılan RSI uzunluğu <b>7</b>'dir (burada ${c.rsi_length} seçili). 7 ile RSI 30'a çok `
+      + `daha sık iner — son 2 yılda 6 AL, 14 ile 2 AL. Daha fazla sinyal daha iyi sonuç demek `
+      + `değil: 7 → CAGR %15,1 · 14 → %23,6.</span>`
+      + `<br><span style="opacity:.8">Not: TradingView'de yeşil etiket sonradan <b>dibe kayar</b> `
+      + `(ortalama 30 gün, 2022'de 265 gün). Sinyal ilk temasta doğar; etiketin son yerinden almak `
+      + `gerçekleştirilemez — dibin nerede olduğu ancak sonradan bilinir.</span>`;
+    try{ renderSigCharts(); }
+    catch(e){ showErr('sinyal grafiği çizilemedi: '+e.message
+        +(e.stack?('\n'+e.stack.split('\n')[1]):'')); }
+  } else $('sig-card').style.display='none';
+
+  const better = (m.cagr_dd||0) >= (m.bench_cagr_dd||0);
+  $('bt-outcomes').innerHTML =
+    `<span class="pill b" title="Aşırı satımda alım sinyali">AL sinyali: ${m.trades}</span> `
+   +`<span class="pill b" title="Ortalama tutuş süresi (işlem günü)">ort. tutuş: ${F(m.avg_bars,0)} bar</span> `
+   +`<span class="pill g" title="En iyi tek işlem">en iyi: ${Fp(m.best)}</span> `
+   +`<span class="pill r" title="En kötü tek işlem — stop olmadığı için kuyruk buradadır">en kötü: ${Fp(m.worst)}</span> `
+   +`<span class="pill ${better?'g':'r'}" title="Risk-ayarlı karşılaştırma">`
+   +`CAGR/DD ${F(m.cagr_dd)} vs ${benchLabel} ${F(m.bench_cagr_dd)}</span>`;
+
+  $('bt-grid-wrap').style.display='none';
+
+  const mn=d.monthly||[]; const MO=['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
+  $('bt-monthly').innerHTML = '<thead><tr><th>Yıl</th>'+MO.map(x=>`<th>${x}</th>`).join('')
+    +`<th>Yıl%</th><th title="${benchLabel} aynı yıl">${c.signal_sym}%</th><th>Fark</th></tr></thead><tbody>`+
+    mn.map(r=>'<tr><td>'+r.year+'</td>'+r.months.map(v=>`<td class="${v>=0?'pos':'neg'}">${v==null?'':F(v,1)}</td>`).join('')
+      +`<td class="${r.year_pct>=0?'pos':'neg'}"><b>${Fp(r.year_pct)}</b></td>`
+      +`<td class="${r.spy_pct>=0?'pos':'neg'} muted">${r.spy_pct==null?'—':Fp(r.spy_pct)}</td>`
+      +`<td class="${r.alpha_pct>=0?'pos':'neg'}"><b>${r.alpha_pct==null?'—':Fp(r.alpha_pct)}</b></td></tr>`).join('')+'</tbody>';
+
+  const tr=d.trades||[]; $('bt-trade-n').textContent=tr.length;
+  btTradesBT = tr; btPeriodBT = c.period || '2y';
+  $('bt-trade-chart-card').style.display='none';
+  $('bt-trades').innerHTML='<thead><tr><th>Sembol</th><th>Giriş t.</th><th>Çıkış t.</th><th>Giriş</th><th>Çıkış</th><th>P&L</th><th>%</th><th title="MFE — işlem AÇIKKEN görülen en iyi fiyatın giriş fiyatına göre farkı. Giriş ve çıkış GÜNLERİ dahil, gün içi yüksek/düşükten ölçülür.">Maks kâr</th><th title="MAE — işlem AÇIKKEN görülen en kötü fiyatın giriş fiyatına göre farkı. Pozisyonun ne kadar ters gittiğini gösterir; sonuç kârlı olsa bile derin olabilir.">Maks zarar</th><th title="RSI giriş seviyesi">RSI</th><th>Sonuç</th></tr></thead><tbody>'+
+    tr.map((t,i)=>`<tr onclick="showTrade(${i})" style="cursor:pointer;" title="Mum grafiğini aç"><td>${t.symbol}</td><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${F(t.entry)}</td><td>${F(t.exit)}</td><td class="${t.pnl>=0?'pos':'neg'}">${F(t.pnl,0)}</td><td class="${t.pnl_pct>=0?'pos':'neg'}">${Fp(t.pnl_pct)}</td><td class="${(t.mfe_pct||0)>=0?'pos':'neg'}">${t.mfe_pct==null?'—':Fp(t.mfe_pct)}</td><td class="${(t.mae_pct||0)>=0?'pos':'neg'}">${t.mae_pct==null?'—':Fp(t.mae_pct)}</td><td class="muted">${t.score}</td><td><span class="pill ${t.pnl>=0?'g':'r'}">${t.outcome}</span></td></tr>`).join('')+'</tbody>';
+  $('bt-results').scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
+// ═════════ 🧭 Rejim-5 sonuç render'ı ═════════
+// Sarkaç ile aynı iskelet; farkı: iki giriş türü (normal/dip), yarım satış ve
+// rejim skoru paneli. Kıyas yine QQQ al-tut, risk ölçütü yine CAGR/DD.
+function renderRejim(d){
+  const c=d.config, m=d.metrics;
+  const dy = c.method === 'deney';                  // 🔬 Deney-5 (arama kazananı)
+  const bl = c.method === 'belge';                 // 🧾 Belge-5 (belgedeki motor)
+  const us = c.method === 'usta';                  // 🏆 Usta-5 (ölçümle seçilmiş bileşim)
+  const mk = c.method === 'makro' || dy;           // ikisi de MAKRO faktörlü / maliyetsiz
+  $('bt-cfgline').textContent =
+    (us ? `🏆 Usta-5 · ${c.n_factors} piyasa faktörü · ${c.vol_hedef ? 'çukur koruması %'+c.vol_hedef : 'çukur koruması KAPALI'} · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'açık':'kapalı'}`
+        : bl ? `🧾 Belge-5 · ${c.n_factors} faktör (KRE·GEN·DOL·REE·LİK) · ${c.dolum==='acilis'?'ertesi gün AÇILIŞ':'aynı kapanış'} dolumu · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'AÇIK ('+c.nakit_seri+')':'kapalı'}`
+        : dy ? `🔬 Deney-5 · ${c.n_factors} MAKRO faktör (8568'li aramanın kazananı, ${(c.macro_source||'').toUpperCase()}) · MALİYET YOK · DENEYSEL`
+        : mk ? `🌐 Makro-5 · ${c.n_factors} MAKRO faktörlü rejim skoru (${(c.macro_source||'').toUpperCase()}) · MALİYET YOK`
+        : `🧭 Rejim-5 · ${c.n_factors} faktörlü rejim skoru`)
+    + ` · sinyal ${c.signal_sym} (EMA${c.ema_len} + haftalık RSI(${c.wrsi_len}))`
+    + ` → işlem ${c.trade_sym}`
+    + ` · normal: skor≥%${c.score_buy} & QQQ>EMA${c.ema_len} & hRSI>${c.rsi_buy}`
+    + ` · dip: hRSI<${c.rsi_dip} & skor≥%${c.score_dip}`
+    + ` · çıkış: skor<%${c.score_exit} | QQQ<EMA${c.ema_len} | hRSI<${c.rsi_exit}`
+    + ` · ${c.start}→${c.end}` + (c.date_range?' (el ile aralık)':' · '+c.period)
+    + (c.allow_dip?'':' · DİP KAPALI') + (c.dip_promote?' · dip→terfi':'')
+    + ((mk||bl||us)?' · kurallar KİLİTLİ':'')
+    + (us ? ` · ort. pozisyon %${c.ort_pozisyon} · ${c.n_dengeleme} dengeleme · faiz $${F(c.faiz_kazanc,0)} · maliyet $${F(c.maliyet_top,0)}`
+          + (c.bilesik === false ? ' · ⚖️ BİLEŞİKSİZ (kontrol)' : '')
+      : bl ? ` · ort. pozisyon %${c.ort_pozisyon} · faiz $${F(c.faiz_kazanc,0)} · maliyet $${F(c.maliyet_top,0)}`
+          : (c.vol_hedef ? ` · 🛡️ çukur koruması AÇIK (${c.n_dengeleme} ayarlama)` : ' · 🛡️ çukur koruması kapalı')
+            + (c.bilesik === false ? ' · ⚖️ BİLEŞİKSİZ (kontrol)' : ' · bileşik'));
+
+  const cls=x=>x>=0?'pos':'neg';
+  $('bt-metrics').innerHTML = [
+    ['ROI', Fp(m.roi), cls(m.roi), 'Toplam getiri (bileşik).'],
+    ['CAGR', Fp(m.cagr), cls(m.cagr), 'Yıllık bileşik getiri — çok yıllı kıyasın doğru ölçüsü.'],
+    [benchLabel+' CAGR', Fp(m.bench_cagr), cls(m.bench_cagr), 'Aynı dönemde QQQ (piyasa) al-tut yıllık bileşik getirisi — kıyas.'],
+    ['Max DD', Fp(m.max_dd), 'neg', 'En büyük tepe→dip düşüş. TQQQ 3× kaldıraçlıdır.'],
+    ['CAGR/DD', F(m.cagr_dd), cls((m.cagr_dd||0)-(m.bench_cagr_dd||0)),
+     'Risk-ayarlı: yıllık getiri ÷ en derin çukur. Kıyas: '+F(m.bench_cagr_dd)+' (QQQ al-tut).'],
+    ['Sharpe', F(m.sharpe), cls((m.sharpe||0)-(m.bench_sharpe||0)),
+     'Kıyas: '+F(m.bench_sharpe)+' (QQQ al-tut).'],
+    ['İşlem', m.trades, '', 'Toplam kayıt (yarım satışlar ve açık pozisyon dahil).'],
+    ['Dip alımı', (m.n_dip==null?'—':m.n_dip), '', 'Kaç kayıt DİP kuralıyla açılmış pozisyona ait.'],
+    ['Piyasada', (m.exposure==null?'—':m.exposure+'%'), '', 'Sermayenin piyasada olduğu gün oranı; kalanı nakit.'],
+    ['Son $', '$'+F(m.final,0), cls(m.final-m.initial), 'Dönem sonu sermaye.'],
+  ].map(([l,v,k,t])=>`<div class="mc" title="${t}"><div class="v ${k}">${v}</div><div class="l">${l}</div></div>`).join('');
+
+  eqLabels=d.equity.map(e=>e.date); eqStrat=d.equity.map(e=>e.equity); eqSpy=d.equity.map(e=>e.spy);
+  try{ renderEqChart(); }catch(e){ showErr('sermaye eğrisi çizilemedi: '+e.message); }
+
+  // rejim grafiği — çizim hatası TABLOLARI ÖLDÜRMESİN (izole)
+  if(d.chart){
+    SIG = Object.assign({}, d.chart, {kind:'rejim'});
+    $('sig-card').style.display='';
+    $('sig-sub').textContent = `${c.signal_sym} + EMA${c.ema_len} · rejim skoru + haftalık RSI(${c.wrsi_len}) · `
+      + `${d.chart.n_buy} alım / ${d.chart.n_sell} satış / ${d.chart.n_half} yarım satış`;
+    const fac = (d.chart.factors||[]).map(f =>
+      `<span class="pill ${f.on===null?'':(f.on?'g':'r')}" title="${f.kural||f.title} (FRED: ${f.kod||'—'})">`
+      + `${f.on===null?'—':(f.on?'✅':'❌')} ${f.ad||f.key}</span>`).join(' ');
+    // 5 göstergenin tam listesi — hangi veri, hangi kural, şu an durumu
+    const facList = (d.chart.factors||[]).map((f,i) =>
+      `<tr><td style="padding:3px 8px 3px 0;white-space:nowrap;">${i+1}. <b>${f.ad||f.key}</b></td>`
+      + `<td style="padding:3px 8px;opacity:.65;white-space:nowrap;font-family:ui-monospace,monospace;font-size:11px;">${f.kod||''}</td>`
+      + `<td style="padding:3px 8px;">${f.kural||f.title}</td>`
+      + `<td style="padding:3px 0;white-space:nowrap;">${f.on===null?'—':(f.on?'✅ olumlu':'❌ olumsuz')}</td></tr>`).join('');
+    $('sig-note').innerHTML =
+        `Üst panel: <b>${c.signal_sym}</b> ve <b>EMA${c.ema_len}</b> (kesikli sarı). `
+      + `Yeşil ▲ = <b>normal alım</b> · mavi ▲ = <b>dip alımı</b> · kırmızı ▼ = <b>satış</b> · `
+      + `turuncu ◆ = <b>%${c.half_gain} kârda yarım satış</b>. İşlem <b>${c.trade_sym}</b>'da yapılır.`
+      + `<br>Alt panel: mor çizgi <b>rejim skoru</b> (${c.n_factors} eşit ağırlıklı `
+      + (mk ? `<b>makro</b> faktör, her biri 20 puan; yumuşatma yok` : `faktör, ${c.smooth} gün yumuşatma`)
+      + `), sarı çizgi <b>haftalık RSI(${c.wrsi_len})</b>. Kesikli çizgiler eşikler: `
+      + `yeşil %${c.score_buy} (normal giriş) · kırmızı %${c.score_exit} (normal çıkış) · `
+      + `mavi ${c.rsi_dip} (dip RSI eşiği).`
+      + `<br><br><b>Rejim skorunu oluşturan ${c.n_factors} gösterge</b> — her biri ${Math.round(100/c.n_factors)} puan, `
+      + `son gündeki durum (toplam skor %${d.chart.last_score==null?'—':F(d.chart.last_score,0)}):`
+      + `<table style="border-collapse:collapse;font-size:12px;margin-top:4px;">${facList}</table>`
+      + (dy
+        ? `<br><span style="opacity:.8">⚠️ Bu faktör seti <b>8568 kombinasyon arasından seçilmiştir</b> `
+          + `(<code>makro_grid18.py</code>). Aracın hükmü <b>"kabul edilmez"</b>: tek seri değiştirilmiş `
+          + `65 komşunun hiçbiri tepeye ulaşamıyor (medyan 1,00 · tepe 1,24), iki yarıda da güçlü aday `
+          + `sayısı şansla uyumlu (beklenen 0,9 · gerçek 2), iç/dış örneklem sıralaması devretmiyor `
+          + `(Spearman +0,08). Üstünlüğün büyük kısmı <b>2022'yi atlatmaktan</b> gelir: skoru 2022 `
+          + `günlerinin yalnız %1'inde ≥%50 (canlı sette %74).</span>` : '')
+      + (c.vol_hedef
+        ? `<br><span style="opacity:.8">🛡️ <b>Çukur koruması açık.</b> Piyasa ne kadar çalkantılıysa o kadar `
+          + `az parayla durur. Alım-satım kuralları <b>değişmedi</b> — sadece pozisyonun büyüklüğü değişiyor. `
+          + `Dönem boyunca ${c.n_dengeleme} kez ayarlandı. <b>Not:</b> bu, şartnamede olmayan bir eklentidir.</span>` : '')
+      + (mk
+        ? `<br><span style="opacity:.8">Makro seriler <b>yayın gecikmesi</b> kadar ötelenip günlük takvime `
+          + `taşınır (GSYH +4 ay · CPI +1a15g · işsizlik +1a10g · sanayi +1a17g · faiz +1a3g); gözlem `
+          + `tarihiyle hizalamak look-ahead olurdu. Maliyet <b>yok</b>: komisyon 0, kayma 0, ham kapanış. `
+          + `Kaynak <b>${(c.macro_source||'').toUpperCase()}</b> — FMP bu planda makro geçmişi vermiyor. `
+          + `FRED serileri geriye dönük <b>düzeltilir</b>, 2010 değerleri o gün yayımlanan rakamlar değildir.</span>`
+        : `<br><span style="opacity:.8">Faktörler günlük ve fiyat-temelli; makro seriler (işsizlik, faiz) `
+          + `kullanılmıyor çünkü FMP planında yalnız son ~3 ay geliyor ve gecikmeli/düzeltmeli yayınlandıkları `
+          + `için tarihi seriyi olduğu gibi kullanmak look-ahead sokar. Her karar o günün kapanışında bilinen `
+          + `veriyle verilir, aynı kapanıştan doldurulur.</span>`);
+    try{ renderRejimCharts(); }
+    catch(e){ showErr('rejim grafiği çizilemedi: '+e.message
+        +(e.stack?('\n'+e.stack.split('\n')[1]):'')); }
+  } else $('sig-card').style.display='none';
+
+  const better = (m.cagr_dd||0) >= (m.bench_cagr_dd||0);
+  $('bt-outcomes').innerHTML =
+    (c.bilesik === false ? `<span class="pill r" title="Her alım başlangıç sermayesiyle yapıldı, kâr yeniden yatırılmadı. Manşet getiri bileşik büyümeyi İÇERMEZ.">⚖️ bileşiksiz (kontrol)</span> ` : '')
+   +(c.vol_hedef ? `<span class="pill g" title="Piyasa çalkantılıyken daha az parayla durur. Alım-satım kuralları değişmedi, sadece pozisyon büyüklüğü. ${c.n_dengeleme} kez ayarlandı.">🛡️ çukur koruması AÇIK</span> ` : '')
+   +(dy ? `<span class="pill r" title="Bu faktör seti 8568 kombinasyondan SEÇİLMİŞTİR. Aracın hükmü: yalıtılmış tepe (0/65 komşu), iki yarıda güçlü aday sayısı şansla uyumlu, iç/dış sıralama devretmiyor.">⚠️ DENEYSEL — seçim yanlılığı taşır</span> ` : '')
+   +`<span class="pill b" title="DİP kuralıyla açılan pozisyonlara ait kayıt sayısı">dip: ${m.n_dip}</span> `
+   +`<span class="pill b" title="%100 kâra ulaşıp yarısı satılan pozisyon sayısı">yarım satış: ${m.n_half}</span> `
+   +`<span class="pill b" title="Ortalama tutuş süresi (işlem günü)">ort. tutuş: ${F(m.avg_bars,0)} bar</span> `
+   +`<span class="pill g" title="En iyi tek kayıt">en iyi: ${Fp(m.best)}</span> `
+   +`<span class="pill r" title="En kötü tek kayıt">en kötü: ${Fp(m.worst)}</span> `
+   +`<span class="pill ${better?'g':'r'}" title="Risk-ayarlı karşılaştırma">`
+   +`CAGR/DD ${F(m.cagr_dd)} vs ${benchLabel} ${F(m.bench_cagr_dd)}</span>`;
+
+  $('bt-grid-wrap').style.display='none';
+
+  const mn=d.monthly||[]; const MO=['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'];
+  $('bt-monthly').innerHTML = '<thead><tr><th>Yıl</th>'+MO.map(x=>`<th>${x}</th>`).join('')
+    +`<th>Yıl%</th><th title="${benchLabel} aynı yıl">${c.signal_sym}%</th><th>Fark</th></tr></thead><tbody>`+
+    mn.map(r=>'<tr><td>'+r.year+'</td>'+r.months.map(v=>`<td class="${v>=0?'pos':'neg'}">${v==null?'':F(v,1)}</td>`).join('')
+      +`<td class="${r.year_pct>=0?'pos':'neg'}"><b>${Fp(r.year_pct)}</b></td>`
+      +`<td class="${r.spy_pct>=0?'pos':'neg'} muted">${r.spy_pct==null?'—':Fp(r.spy_pct)}</td>`
+      +`<td class="${r.alpha_pct>=0?'pos':'neg'}"><b>${r.alpha_pct==null?'—':Fp(r.alpha_pct)}</b></td></tr>`).join('')+'</tbody>';
+
+  const tr=d.trades||[]; $('bt-trade-n').textContent=tr.length;
+  btTradesBT = tr; btPeriodBT = c.period || '2y';
+  $('bt-trade-chart-card').style.display='none';
+  $('bt-trades').innerHTML='<thead><tr><th>Sembol</th><th>Giriş t.</th><th>Çıkış t.</th><th>Giriş</th><th>Çıkış</th><th>P&L</th><th>%</th><th title="MFE — işlem AÇIKKEN görülen en iyi fiyatın giriş fiyatına göre farkı. Giriş ve çıkış GÜNLERİ dahil, gün içi yüksek/düşükten ölçülür.">Maks kâr</th><th title="MAE — işlem AÇIKKEN görülen en kötü fiyatın giriş fiyatına göre farkı. Pozisyonun ne kadar ters gittiğini gösterir; sonuç kârlı olsa bile derin olabilir.">Maks zarar</th><th title="Girişteki rejim skoru">Skor</th><th>Neden</th></tr></thead><tbody>'+
+    tr.map((t,i)=>`<tr onclick="showTrade(${i})" style="cursor:pointer;" title="${t.sector} · mum grafiğini aç"><td>${t.symbol} <span class="muted" style="font-size:11px;">${t.sector}</span></td><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${F(t.entry)}</td><td>${F(t.exit)}</td><td class="${t.pnl>=0?'pos':'neg'}">${F(t.pnl,0)}</td><td class="${t.pnl_pct>=0?'pos':'neg'}">${Fp(t.pnl_pct)}</td><td class="${(t.mfe_pct||0)>=0?'pos':'neg'}">${t.mfe_pct==null?'—':Fp(t.mfe_pct)}</td><td class="${(t.mae_pct||0)>=0?'pos':'neg'}">${t.mae_pct==null?'—':Fp(t.mae_pct)}</td><td class="muted">${t.score}</td><td><span class="pill ${t.pnl>=0?'g':'r'}">${t.outcome}</span></td></tr>`).join('')+'</tbody>';
+  $('bt-results').scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
+// üst panel: QQQ + EMA200 + alım/satım/yarım işaretleri
+// alt panel : rejim skoru + haftalık RSI + eşik çizgileri
+function renderRejimCharts(){
+  if(!SIG) return;
+  const n=SIG.dates.length, showT = $('sig-tqqq') && $('sig-tqqq').checked;
+  if(sigPriceChart) sigPriceChart.destroy();
+  if(sigRsiChart) sigRsiChart.destroy();
+
+  const pds=[
+    {label:'QQQ', data:SIG.qqq, borderColor:'#5aa2ff', borderWidth:1.5, pointRadius:0,
+     tension:.1, spanGaps:true, yAxisID:'y', order:3},
+    {label:'EMA'+SIG.ema_len, data:SIG.ema, borderColor:'#e8c46a', borderWidth:1.3,
+     borderDash:[6,3], pointRadius:0, tension:.1, spanGaps:true, yAxisID:'y', order:4},
+    sigMarkerDS('normal AL', SIG.buy_normal, '#27c281', false),
+    sigMarkerDS('dip AL', SIG.buy_dip, '#4ec9ff', false),
+    sigMarkerDS('SAT', SIG.sell_px, '#ff5d6c', true),
+    {label:'%100 yarım satış', data:SIG.half_px, showLine:false, borderColor:'#ffa94d',
+     backgroundColor:'#ffa94d', pointStyle:'rectRot', pointRadius:8, pointHoverRadius:11,
+     borderWidth:1, order:0},
+  ];
+  const scalesP={
+    x:{ticks:{color:AXIS,maxTicksLimit:9,maxRotation:0,autoSkip:true},grid:{color:GRID}},
+    y:{position:'left', ticks:{color:AXIS,callback:v=>'$'+v},grid:{color:GRID},
+       title:{display:true,text:'QQQ (sinyal)',color:AXIS}}};
+  if(showT){
+    pds.push({label:'TQQQ (işlem)', data:SIG.tqqq||[], borderColor:'#c08bff',
+      borderWidth:1.1, pointRadius:0, tension:.1, spanGaps:true, yAxisID:'y2', order:5});
+    scalesP.y2={position:'right', type:'logarithmic',
+      ticks:{color:'#c08bff',callback:v=>'$'+v}, grid:{drawOnChartArea:false},
+      title:{display:true,text:'TQQQ (log)',color:'#c08bff'}};
+  }
+  sigPriceChart=new Chart($('sigprice'),{type:'line',data:{labels:SIG.dates,datasets:pds},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{intersect:false,mode:'index'},
+      plugins:{legend:{labels:{color:AXIS,usePointStyle:true}},
+        tooltip:{callbacks:{label:c=>c.parsed.y==null?null:c.dataset.label+': $'+Number(c.parsed.y).toFixed(2)}}},
+      scales:scalesP}});
+
+  const th=SIG.th||{};
+  sigRsiChart=new Chart($('sigrsi'),{type:'line',data:{labels:SIG.dates,datasets:[
+    {label:'Rejim skoru %', data:SIG.score, borderColor:'#c08bff', borderWidth:1.8,
+     pointRadius:0, tension:.1, spanGaps:true, order:2},
+    {label:'haftalık RSI('+SIG.wrsi_len+')', data:SIG.wrsi, borderColor:'#e8c46a',
+     borderWidth:1.3, pointRadius:0, tension:.1, spanGaps:true, order:3},
+    constDS('normal giriş %'+th.score_buy, th.score_buy, n, '#27c281'),
+    constDS('normal çıkış %'+th.score_exit, th.score_exit, n, '#ff5d6c'),
+    constDS('dip RSI '+th.rsi_dip, th.rsi_dip, n, '#4ec9ff'),
+  ]},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{intersect:false,mode:'index'},
+      plugins:{legend:{labels:{color:AXIS,usePointStyle:true}},
+        tooltip:{callbacks:{label:c=>c.parsed.y==null?null:c.dataset.label+': '+Number(c.parsed.y).toFixed(1)}}},
+      scales:{x:{ticks:{color:AXIS,maxTicksLimit:9,maxRotation:0,autoSkip:true},grid:{color:GRID}},
+              y:{min:0,max:100,ticks:{color:AXIS,stepSize:20},grid:{color:GRID},
+                 title:{display:true,text:'skor % / haftalık RSI',color:AXIS}}}}});
+}
+
+// tek-enstrüman yöntemleri
+}
+if(location.hash==='#qs') showTab('qs');
+
+/* ---- Görünür/anlık tooltip: tüm title'ları stilize kutuya çevirir (statik + JS-üretilen) ---- */
+(function(){
+  const tip=document.createElement('div');
+  tip.style.cssText='position:fixed;z-index:9999;max-width:340px;background:#0f1620;color:#e6ebf2;'
+    +'border:1px solid #3a4a5c;border-radius:8px;padding:9px 12px;font-size:12.5px;line-height:1.5;'
+    +'pointer-events:none;box-shadow:0 8px 28px rgba(0,0,0,.55);display:none;white-space:normal;';
+  document.body.appendChild(tip);
+  let cur=null;
+  function place(x,y){
+    const r=tip.getBoundingClientRect();
+    let nx=x+15, ny=y+18;
+    if(nx+r.width>innerWidth-8) nx=Math.max(8,x-r.width-14);
+    if(ny+r.height>innerHeight-8) ny=Math.max(8,y-r.height-14);
+    tip.style.left=nx+'px'; tip.style.top=ny+'px';
+  }
+  document.addEventListener('mouseover',e=>{
+    const el=e.target.closest('[title],[data-tip]');
+    if(!el){ if(cur){tip.style.display='none';cur=null;} return; }
+    if(el.hasAttribute('title')){ el.setAttribute('data-tip',el.getAttribute('title')); el.removeAttribute('title'); }
+    const txt=el.getAttribute('data-tip'); if(!txt){return;}
+    cur=el; tip.textContent=txt; tip.style.display='block'; place(e.clientX,e.clientY);
+  });
+  document.addEventListener('mousemove',e=>{ if(cur) place(e.clientX,e.clientY); });
+  document.addEventListener('mouseout',e=>{
+    if(cur && (!e.relatedTarget || !cur.contains(e.relatedTarget))){ tip.style.display='none'; cur=null; }
+  });
+  window.addEventListener('scroll',()=>{ if(cur){tip.style.display='none';cur=null;} }, true);
+})();
+</script>
+</body>
+</html>
