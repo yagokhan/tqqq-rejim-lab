@@ -178,13 +178,15 @@ th{color:var(--muted);background:var(--elev);cursor:pointer;position:sticky;top:
         </div>
       </div>
       <div class="grid" id="usta-params" style="margin-top:12px;display:none;">
-        <label class="fld" title="Pozisyon büyüklüğünü TQQQ'nun 20 günlük oynaklığına bağlar: oran = min(1, hedef/gerçekleşen). Ölçüldü — ızgara %20-%40 arası PLATO (uçurum değil) ve 'sadece daha az tut' kontrol kolunu her seviyede +1,5…+7,7 CAGR puanı geçiyor. KAPALI seçilirse yöntem Makro-5 kurallarına birebir döner."><span class="kicker">Çukur koruması (hedef oynaklık)</span>
+        <label class="fld" title="Pozisyon büyüklüğünü TQQQ'nun 20 günlük oynaklığına bağlar: oran = min(1, hedef/gerçekleşen oynaklık). Hedef yükseldikçe daha büyük pozisyon: daha çok getiri, daha derin çukur. ÖLÇÜLDÜ (2010-2026, CAGR/DD): %25→0,91 · %30→0,98 · %35→0,99 · %40→0,96 · %45→0,94 · %50→0,87 · kapalı→0,90. DİKKAT: %50, %45'ten FAZLA getiri vermiyor (yıllık %43,1 vs %43,0) ama çukuru 4 puan derinleştiriyor — o yüzden %45'in ötesi karşılıksız risk. Ayrıca %35'in üstünde yöntem −%40'ın altına inmeye başlıyor (%35'te günlerin %0,0'ı, %50'de %1,4'ü). KAPALI seçilirse yöntem Makro-5 kurallarına birebir döner."><span class="kicker">Çukur koruması (hedef oynaklık)</span>
           <select id="usVol">
-            <option value="25">Güçlü — %25 (MaxDD ≈ −%26)</option>
-            <option value="30">Orta-güçlü — %30</option>
-            <option value="35" selected>Dengeli — %35 ⭐ önerilen</option>
-            <option value="40">Hafif — %40</option>
-            <option value="0">KAPALI (Makro-5 gibi tam pozisyon)</option>
+            <option value="25">Güçlü — %25 · çukur −%32 · yıllık %29</option>
+            <option value="30">Orta-güçlü — %30 · çukur −%35 · yıllık %34</option>
+            <option value="35" selected>Dengeli — %35 ⭐ · çukur −%39 · yıllık %38</option>
+            <option value="40">Hafif — %40 · çukur −%43 · yıllık %41</option>
+            <option value="45">Gevşek — %45 · çukur −%46 · yıllık %43</option>
+            <option value="50">Çok gevşek — %50 · çukur −%50 · yıllık %43</option>
+            <option value="0">KAPALI — tam pozisyon · çukur −%61 · yıllık %55</option>
           </select></label>
         <label class="fld" title="Her dolumda tek yön. 0 → 0,98 · 5 bps → 0,98 · 10 bps → 0,96 CAGR/DD; yöntem maliyete dayanıklı."><span class="kicker">İşlem maliyeti (bps)</span>
           <select id="usMaliyet">
