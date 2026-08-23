@@ -88,6 +88,21 @@ export FMP_API_KEY=...          # veya ~/.portfolio_keys.json içine {"FMP_API_K
 PORT=8060 python3 server.py     # → http://127.0.0.1:8060
 ```
 
+`HOST` ile bağlanılacak arayüz seçilir: varsayılan `0.0.0.0` (aynı ağdaki
+telefondan da açılır), `HOST=127.0.0.1` yalnız bu makineye kapatır.
+
+**Kalıcı yerel servis** (systemd kullanıcı servisi — oturum kapansa da yaşar):
+
+```bash
+cp deploy/tqqq-pano.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now tqqq-pano
+loginctl enable-linger $USER        # yeniden başlatmadan sonra da açılsın
+```
+
+Sonra `http://localhost:8071`. Yönetim: `systemctl --user {status,restart,stop} tqqq-pano`,
+günlük: `journalctl --user -u tqqq-pano -f`.
+
 Komut satırından tek yöntem:
 
 ```bash

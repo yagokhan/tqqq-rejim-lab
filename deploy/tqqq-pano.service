@@ -1,0 +1,19 @@
+[Unit]
+Description=TQQQ Rejim Lab panosu (yerel backtest dashboard)
+Documentation=https://github.com/yagokhan/tqqq-rejim-lab
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/tqqq-rejim-lab
+Environment=PORT=8071
+Environment=HOST=127.0.0.1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 %h/tqqq-rejim-lab/server.py
+Restart=on-failure
+RestartSec=5
+# yalnız kendi dizinini yazabilsin
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

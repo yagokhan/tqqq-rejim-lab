@@ -27,6 +27,9 @@ import sys
 import urllib.parse
 
 PORT = int(os.environ.get("PORT", "8060"))
+# Bağlanılacak arayüz. Varsayılan 0.0.0.0 (LAN'dan da erişilir); yalnız bu
+# makineden erişilsin istiyorsan HOST=127.0.0.1 ver.
+HOST = os.environ.get("HOST", "0.0.0.0")
 DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 if DIRECTORY not in sys.path:
     sys.path.insert(0, DIRECTORY)
@@ -409,8 +412,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 def main():
     if not os.environ.get("FMP_API_KEY"):
         print("UYARI: FMP_API_KEY yok. env / .env / ~/.portfolio_keys.json ile ayarla.", file=sys.stderr)
-    with http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler) as httpd:
-        print(f"Swing Backtest Lab → http://localhost:{PORT}/  (0.0.0.0:{PORT})", flush=True)
+    with http.server.ThreadingHTTPServer((HOST, PORT), Handler) as httpd:
+        nerede = "yalnız bu makine" if HOST.startswith("127.") else "LAN'dan da erişilebilir"
+        print(f"TQQQ Rejim Lab → http://localhost:{PORT}/  ({HOST}:{PORT} · {nerede})", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
