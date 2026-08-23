@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TQQQ Rejim Lab</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<!-- Chart.js YEREL: CDN'e bağımlı kalmasın. Bu pano LAN'dan (telefon/tablet)
+     da açılıyor; cdn.jsdelivr.net erişilemezse hiçbir grafik çizilmiyordu. -->
+<script src="/vendor/chart.umd.min.js"></script>
 <style>
 :root{
   --bg:#0b0f14; --card:#141b24; --elev:#1c2531; --border:#26303d; --border2:#33414f;
@@ -58,12 +60,10 @@ th{color:var(--muted);background:var(--elev);cursor:pointer;position:sticky;top:
       <div class="muted" style="font-size:12px;">Sinyal <b>QQQ</b> üzerinden üretilir, işlem <b>TQQQ</b>'da yapılır · altı yöntem, ortak kıyas: QQQ al-tut · risk ölçütü CAGR/DD</div>
     </div>
     <div class="muted" style="font-size:12px;text-align:right;">
-      <a id="paperDashLink" href="http://localhost:8061/" target="_blank" rel="noopener" title="Canlı kağıt-trade dashboard: portföy, tarama, AL/SAT grafikleri (port 8061).">📓 Paper Dashboard ↗</a><br>
+      
       Portföy takipten ayrı.<br><a href="/portfolio-tracker.html" title="Portföy takip uygulamasına dön (ayrı sayfa/port).">← Portföy</a>
     </div>
   </div>
-  <script>/* Paper Dashboard linkini geçerli host'a göre 8061'e ayarla (yerel/uzak fark etmez) */
-   (function(){var l=document.getElementById('paperDashLink');if(l)l.href=location.protocol+'//'+location.hostname+':8061/';})();</script>
 
   <div class="tabs">
     <div class="tab active" id="tab-bt" onclick="showTab('bt')" title="Yöntem ve dönem seç, koştur; getiri, düşüş, işlem defteri ve sinyal grafiğini gör.">📊 Backtest</div>
@@ -309,6 +309,13 @@ th{color:var(--muted);background:var(--elev);cursor:pointer;position:sticky;top:
 </div>
 
 <script>
+// ── paylaşılan grafik durumu ─────────────────────────────────────────
+// EN ÜSTTE olmalı: `let` temporal-dead-zone'da; aşağıda bildirilirse
+// renderRejim çalışırken "Cannot access 'SIG' before initialization" atar.
+let eqChart=null, eqLabels=[], eqStrat=[], eqSpy=[], benchLabel='SPY';
+let SIG=null, sigPriceChart=null, sigRsiChart=null;
+const GRID='#1c2531', AXIS='#8a95ad';
+// ─────────────────────────────────────────────────────────────────────
 const $ = id => document.getElementById(id);
 function showTab(t){
   $('tab-bt').classList.toggle('active', t==='bt');
@@ -645,7 +652,7 @@ async function runBacktest(){
   clearErr();
   try{
     if(typeof Chart === 'undefined'){
-      throw new Error('Chart.js yüklenemedi (cdn.jsdelivr.net engelli/erişilemiyor olabilir). '
+      throw new Error('Chart.js yüklenemedi (vendor/chart.umd.min.js bulunamadı). '
         + 'Grafikler olmadan sonuç çizilemez.');
     }
     const mth = curMethod();
@@ -908,6 +915,73 @@ function renderRejim(d){
 
 // üst panel: QQQ + EMA200 + alım/satım/yarım işaretleri
 // alt panel : rejim skoru + haftalık RSI + eşik çizgileri
+
+function sigMarkerDS(label, data, color, down){
+  return {label, data, showLine:false, borderColor:color, backgroundColor:color,
+          pointStyle:'triangle', pointRadius:8, pointHoverRadius:11,
+          rotation: down?180:0, borderWidth:1, order:0};
+}
+
+function constDS(label, val, n, color){
+  return {label, data:new Array(n).fill(val), borderColor:color, borderWidth:1,
+          borderDash:[5,4], pointRadius:0, fill:false, order:5};
+}
+
+function renderSigCharts(){
+  if(!SIG) return;
+  if(SIG.kind === 'rejim') return renderRejimCharts();   // aynı iki tuval, farklı seriler
+  const n=SIG.dates.length, showT = $('sig-tqqq') && $('sig-tqqq').checked;
+  if(sigPriceChart) sigPriceChart.destroy();
+  if(sigRsiChart) sigRsiChart.destroy();
+
+  // ---- üst: QQQ fiyatı + AL/SAT ----
+  const pds=[
+    {label:'QQQ', data:SIG.qqq, borderColor:'#5aa2ff', borderWidth:1.5, pointRadius:0,
+     tension:.1, spanGaps:true, yAxisID:'y', order:3},
+    sigMarkerDS('AL (aşırı satım)', SIG.buy_px, '#27c281', false),
+    sigMarkerDS('SAT (aşırı alım)', SIG.sell_px, '#ff5d6c', true),
+  ];
+  const emaOnTqqq = SIG.ema && SIG.ema_src !== 'signal';
+  if(showT || emaOnTqqq) pds.push({label:'TQQQ (işlem)', data:SIG.tqqq, borderColor:'#c08bff',
+     borderWidth:1.1, pointRadius:0, tension:.1, spanGaps:true, yAxisID:'y2', order:4});
+  if(SIG.ema) pds.push({label:'EMA'+SIG.ema_len+(emaOnTqqq?' (TQQQ)':' (QQQ)'), data:SIG.ema,
+     borderColor:'#e8c46a', borderWidth:1.3, borderDash:[6,3], pointRadius:0, tension:.1,
+     spanGaps:true, yAxisID: emaOnTqqq?'y2':'y', order:4});
+
+  const scalesP={
+    x:{ticks:{color:AXIS,maxTicksLimit:9,maxRotation:0,autoSkip:true},grid:{color:GRID}},
+    y:{position:'left', ticks:{color:AXIS,callback:v=>'$'+v},grid:{color:GRID},
+       title:{display:true,text:'QQQ (sinyal)',color:AXIS}}};
+  if(showT || emaOnTqqq) scalesP.y2={position:'right', type:'logarithmic',
+       ticks:{color:'#c08bff',callback:v=>'$'+v}, grid:{drawOnChartArea:false},
+       title:{display:true,text:'TQQQ (log)',color:'#c08bff'}};
+
+  sigPriceChart=new Chart($('sigprice'),{type:'line',data:{labels:SIG.dates,datasets:pds},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{intersect:false,mode:'index'},
+      plugins:{legend:{labels:{color:AXIS,usePointStyle:true}},
+        tooltip:{callbacks:{label:c=>c.parsed.y==null?null:c.dataset.label+': $'+Number(c.parsed.y).toFixed(2)}}},
+      scales:scalesP}});
+
+  // ---- alt: RSI + eşik çizgileri + AL/SAT ----
+  sigRsiChart=new Chart($('sigrsi'),{type:'line',data:{labels:SIG.dates,datasets:[
+    {label:'RSI('+SIG.len+')', data:SIG.rsi, borderColor:'#e8c46a', borderWidth:1.4,
+     pointRadius:0, tension:.1, spanGaps:true, order:3},
+    constDS('aşırı alım '+SIG.ob, SIG.ob, n, '#ff5d6c'),
+    constDS('aşırı satım '+SIG.os, SIG.os, n, '#27c281'),
+    sigMarkerDS('AL', SIG.buy_rsi, '#27c281', false),
+    sigMarkerDS('SAT', SIG.sell_rsi, '#ff5d6c', true),
+  ]},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{intersect:false,mode:'index'},
+      plugins:{legend:{labels:{color:AXIS,usePointStyle:true}},
+        tooltip:{callbacks:{label:c=>c.parsed.y==null?null:c.dataset.label+': '+Number(c.parsed.y).toFixed(1)}}},
+      scales:{x:{ticks:{color:AXIS,maxTicksLimit:9,maxRotation:0,autoSkip:true},grid:{color:GRID}},
+              y:{min:0,max:100,ticks:{color:AXIS,stepSize:20},grid:{color:GRID},
+                 title:{display:true,text:'RSI (QQQ)',color:AXIS}}}}});
+}
+
+
 function renderRejimCharts(){
   if(!SIG) return;
   const n=SIG.dates.length, showT = $('sig-tqqq') && $('sig-tqqq').checked;

@@ -49,7 +49,15 @@ global.location = { search: '', href: 'http://x/backtest.html', hash: '', pathna
 global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 global.URLSearchParams = URLSearchParams;
 global.requestAnimationFrame = cb => cb();
-global.Chart = function () { return { destroy() {}, update() {}, data: {}, options: {} }; };
+global.__charts = [];
+global.Chart = function (cv, cfg) {
+  // Grafik GERÇEKTEN kuruluyor mu? Eski test bunu ölçmüyordu ve
+  // renderRejimCharts'ın eksik fonksiyona düşmesini kaçırdı: hata
+  // `try{}catch{}` içinde yutuluyordu.
+  global.__charts.push({ id: cv && cv.id, tip: cfg && cfg.type,
+                         seri: cfg && cfg.data && (cfg.data.datasets||[]).length });
+  return { destroy() {}, update() {}, data: {}, options: {} };
+};
 global.Chart.register = () => {};
 global.Chart.defaults = { font: {}, plugins: { legend: {} }, scale: {} };
 global.__hist = null;
@@ -79,6 +87,8 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     ok(!d.error, `${y}: API hatası ${d.error || ''}`);
     if (d.error) continue;
     veriler[y] = d;
+    global.__charts = [];
+    store['errbox'].textContent = '';
     renderBacktest(d);
     const cfg = store['bt-cfgline'].textContent || '';
     const met = store['bt-metrics'].innerHTML || '';
@@ -86,7 +96,16 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     ok(cfg.length > 0, `${y}: başlık satırı boş`);
     ok(met.length > 0, `${y}: metrik kartları boş`);
     ok((tbl.match(/Maks kâr|Maks zarar/g) || []).length === 2, `${y}: MFE/MAE sütunları eksik`);
-    console.log(`  ${y.padEnd(7)} ✓ ${cfg.slice(0, 78)}…`);
+    // GRAFİKLER: sermaye eğrisi + sinyal fiyat + osilatör = en az 3
+    const c = global.__charts;
+    ok(c.length >= 3, `${y}: yalnız ${c.length} grafik kuruldu (en az 3 olmalı) — ` +
+       `bir render fonksiyonu hataya düşüp yutulmuş olabilir`);
+    ok(c.some(x => x.id === 'eqchart'), `${y}: sermaye eğrisi çizilmedi`);
+    ok(c.some(x => x.id === 'sigprice'), `${y}: sinyal fiyat grafiği çizilmedi`);
+    ok(c.some(x => x.id === 'sigrsi'), `${y}: osilatör grafiği çizilmedi`);
+    const hataMetni = store['errbox'].textContent || '';
+    ok(!hataMetni, `${y}: hata kutusu doldu → "${hataMetni.slice(0,90)}"`);
+    console.log(`  ${y.padEnd(7)} ✓ ${c.length} grafik (${c.map(x=>x.id+':'+x.seri).join(' ')}) ${cfg.slice(0, 40)}…`);
   }
 
   console.log('\nPanel görünürlüğü:');
