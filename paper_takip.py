@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""usta5_paper.py — 🏆 Usta-5 kâğıt takibi + günlük Telegram raporu.
+"""paper_takip.py — kâğıt takibi + günlük Telegram raporu.
 
-BAŞLANGIÇ 2026-06-01, $10.000. Her koşuda defter 1 Haziran'dan BAŞTAN
+TAKİP EDİLEN YÖNTEM SEÇİLEBİLİR (`--yontem belge|usta`). Varsayılan **belge**.
+Her yöntemin AYRI defteri var; yöntem değiştirmek eskisinin geçmişini silmez.
+
+BAŞLANGIÇ 2026-06-01, $10.000 (her iki yöntem için de aynı). Her koşuda defter 1 Haziran'dan BAŞTAN
 hesaplanır; sonuç `~/.usta5_paper.json`'a yazılır.
 
 NEDEN BAŞTAN HESAP: motor deterministik ve veriye bağlı. Artımlı durum
@@ -13,10 +16,12 @@ QULLA-21'E DOKUNMAZ. Ayrı defter, ayrı dosya, ayrı mesaj saati.
 `~/.swing_paper*.json` bu dosyadan hiç okunmaz ve hiç yazılmaz.
 
 Kullanım:
-    python3 usta5_paper.py                # hesapla + Telegram gönder
-    python3 usta5_paper.py --dry-run      # yalnız ekrana bas
-    python3 usta5_paper.py --announce     # tanıtım mesajı (bir kez)
-    python3 usta5_paper.py --no-refresh   # veriyi yeniden indirme
+    python3 paper_takip.py                      # belge-5 · hesapla + gönder
+    python3 paper_takip.py --yontem usta        # usta-5'i takip et
+    python3 paper_takip.py --dry-run            # yalnız ekrana bas
+    python3 paper_takip.py --announce           # tanıtım mesajı (bir kez)
+    python3 paper_takip.py --karne              # 1/2/5/10 yıllık grafikli karne
+    python3 paper_takip.py --no-refresh         # veriyi yeniden indirme
 """
 from __future__ import annotations
 
@@ -37,9 +42,42 @@ import master_lab as M
 
 BASLANGIC = "2026-06-01"
 SERMAYE = 10_000.0
-DEFTER = os.path.expanduser("~/.usta5_paper.json")
-CAKISMA = os.path.expanduser("~/.usta5_paper_conflict.json")
 TG = "https://api.telegram.org/bot{tok}/{method}"
+
+# Takip edilebilir yöntemler. `kw` motorun backtest çağrısına geçer.
+YONTEMLER = {
+    "belge": {
+        "ad": "BELGE-5", "emoji": "🧾",
+        "alt": "dış belgenin birebir uygulaması",
+        "kw": {"weekly_mode": "closed"},      # belgenin kendi okuması
+        "defter": "~/.paper_belge5.json",
+        "koruma": False,                       # oynaklık hedeflemesi YOK
+    },
+    "usta": {
+        "ad": "USTA-5", "emoji": "🏆",
+        "alt": "ölçümle seçilmiş bileşenlerin birleşimi",
+        "kw": {},
+        "defter": "~/.paper_usta5.json",
+        "koruma": True,
+    },
+}
+SECILI = "belge"          # --yontem ile değişir
+
+
+def _y():
+    return YONTEMLER[SECILI]
+
+
+def _motor():
+    return B if SECILI == "belge" else M
+
+
+def DEFTER():
+    return os.path.expanduser(_y()["defter"])
+
+
+def CAKISMA():
+    return os.path.expanduser(_y()["defter"].replace(".json", "_conflict.json"))
 
 
 # ---------------------------------------------------------------- gizli
@@ -85,21 +123,23 @@ def veri_yukle(yenile=True):
     return B._data()
 
 
-def kos(bitis=None, yenile=True):
+def kos(bitis=None, yenile=True, bas=None):
+    """Seçili yöntemi BASLANGIC'tan bugüne koştur."""
     d = veri_yukle(yenile)
-    reg = B.regime_score(d, d["qqq"].index)
+    reg = B.regime_score(d, d["qqq"].index)     # skor her iki yöntemde de aynı
     son = bitis or str(d["tqqq"].index[-1].date())
-    r = M.backtest(d["qqq"], d["tqqq"], reg["score"], d["nakit"],
-                   start=BASLANGIC, end=son, capital=SERMAYE)
-    m = M.stats(r["equity"], r["trades"], r["acik"], r["exposure"], SERMAYE, r)
+    mot = _motor()
+    r = mot.backtest(d["qqq"], d["tqqq"], reg["score"], d["nakit"],
+                     start=bas or BASLANGIC, end=son, capital=SERMAYE, **_y()["kw"])
+    m = mot.stats(r["equity"], r["trades"], r["acik"], r["exposure"], SERMAYE, r)
     return d, reg, r, m
 
 
 # ------------------------------------------------------- defter kilidi
 def defter_oku():
-    if os.path.exists(DEFTER):
+    if os.path.exists(DEFTER()):
         try:
-            return json.load(open(DEFTER, encoding="utf-8"))
+            return json.load(open(DEFTER(), encoding="utf-8"))
         except Exception:
             return None
     return None
@@ -153,7 +193,8 @@ def gunluk_mesaj(d, reg, r, m):
     girisler = [k for dd, k in r["marks"] if str(dd.date()) == bugun_s and k in ("normal", "dip")]
 
     L = []
-    L.append("🏆 <b>USTA-5 · günlük kâğıt takibi</b>")
+    y = _y()
+    L.append(f"{y['emoji']} <b>{y['ad']} · günlük kâğıt takibi</b>")
     L.append(f"<i>{_e(bugun.date())} kapanışı</i>")
     L.append("")
 
@@ -162,7 +203,10 @@ def gunluk_mesaj(d, reg, r, m):
         L.append(f"📈 <b>POZİSYONDA</b> — {_e(acik['tur'])} alım")
         L.append(f"   giriş {_e(acik['giris'])} @ ${acik['giris_fiyat']:.2f} · {gun} gün")
         L.append(f"   TQQQ ${px:.2f} → <b>{_p(acik['getiri_pct'])}%</b> (fiyat)")
-        L.append(f"   pozisyon ağırlığı %{m['ort_pozisyon']:.0f} ort. — çukur koruması açık")
+        if y["koruma"]:
+            L.append(f"   pozisyon ağırlığı %{m['ort_pozisyon']:.0f} ort. — çukur koruması açık")
+        else:
+            L.append(f"   pozisyon ağırlığı %{m['ort_pozisyon']:.0f} — tam pozisyon (koruma yok)")
     else:
         L.append("💵 <b>NAKİTTE</b> — açık pozisyon yok")
 
@@ -200,8 +244,10 @@ def gunluk_mesaj(d, reg, r, m):
         L.append("   " + " · ".join(satir))
 
     L.append("")
-    L.append(f"<i>{len(r['trades'])} kapanmış işlem · {m['dengeleme']} dengeleme · "
-             f"faiz ${m['faiz']:,.0f} · maliyet ${m['maliyet']:,.0f}</i>".replace(",", "."))
+    # `dengeleme` yalnız oynaklık hedeflemesi olan motorda var
+    dng = f" · {m['dengeleme']} dengeleme" if m.get("dengeleme") is not None else ""
+    L.append(f"<i>{len(r['trades'])} kapanmış işlem{dng} · "
+             f"faiz ${m.get('faiz', 0):,.0f} · maliyet ${m.get('maliyet', 0):,.0f}</i>".replace(",", "."))
     L.append("<i>Bu Qulla-21 taramasından AYRI bir yöntemdir. Yatırım tavsiyesi değildir.</i>")
     return "\n".join(L)
 
@@ -294,10 +340,10 @@ def karne_mesaji(karne, d, reg, r_canli, m_canli):
     hangi çizgi nerede, çukurlar ne — hepsi tablodan okunur."""
     k1, k2, k5, k10 = karne
     L = []
-    L.append("🏆 <b>USTA-5 · KARNE</b>")
+    L.append(f"{_y()['emoji']} <b>{_y()['ad']} · KARNE</b>")
     L.append("<i>$10.000 ne olurdu? — grafikteki dört panel</i>")
     L.append("")
-    L.append("<code>vade    Usta-5      QQQ     TQQQ</code>")
+    L.append("<code>vade    yöntem     QQQ     TQQQ</code>")
     for k in karne:
         L.append(f"<code>{k['ad']:6s} {k['m']['roi']:+7.0f}% {k['mq']['roi']:+7.0f}% {k['mt']['roi']:+7.0f}%</code>")
     L.append("")
@@ -353,13 +399,85 @@ def karne_mesaji(karne, d, reg, r_canli, m_canli):
     return "\n".join(L)
 
 
+def gecis_mesaji(d, reg, r, m):
+    """Takip edilen yöntemin DEĞİŞTİĞİNİ duyuran mesaj."""
+    y = _y()
+    tq = d["tqqq"]["close"]; qc = d["qqq"]["close"]
+    t0 = float(tq[tq.index >= pd.Timestamp(BASLANGIC)].iloc[0]); t1 = float(tq.iloc[-1])
+    q0 = float(qc[qc.index >= pd.Timestamp(BASLANGIC)].iloc[0]); q1 = float(qc.iloc[-1])
+    acik = r["acik"]
+    L = []
+    L.append(f"🔄 <b>TAKİP EDİLEN YÖNTEM DEĞİŞTİ: {y['ad']}</b>")
+    L.append("")
+    L.append("Bugüne kadar günlük mesajlar 🏆 <b>Usta-5</b> içindi. "
+             f"Bundan sonra {y['emoji']} <b>{y['ad']}</b> takip edilecek.")
+    L.append("<b>22:45'teki Qulla-21 taraması değişmedi</b> — o ayrı sistem, aynen devam.")
+    L.append("")
+    L.append("━━━━━━━━━━━━━━━")
+    L.append("📌 <b>BELGE-5 NEDİR</b>")
+    L.append("Dışarıdan gelen bir strateji belgesinin <b>birebir</b> uygulaması. "
+             "Sinyal QQQ'dan, işlem TQQQ'da. Kuralları Usta-5'le aynı:")
+    L.append("• <b>Normal alım:</b> rejim skoru ≥%50 <b>VE</b> QQQ &gt; EMA200 <b>VE</b> haftalık RSI &gt;50")
+    L.append("• <b>Dip alımı:</b> haftalık RSI &lt;40 <b>VE</b> skor ≥%20")
+    L.append("• <b>Çıkış:</b> skor &lt;%30 <b>VEYA</b> QQQ &lt; EMA200 <b>VEYA</b> haftalık RSI &lt;45")
+    L.append("• <b>Yarım satış:</b> %100 kârda yarısı, pozisyon başına bir kez")
+    L.append("Rejim skoru da aynı beş gösterge: kredi · genişlik · dolar · reel faiz · likidite.")
+    L.append("")
+    L.append("📌 <b>USTA-5'TEN FARKI — üç şey</b>")
+    L.append("• Emir <b>ertesi gün açılıştan</b> giriliyor (Usta-5 aynı kapanıştan)")
+    L.append("• Haftalık RSI <b>Cuma kapanışıyla</b> okunuyor (Usta-5 her günün kapanışıyla)")
+    L.append("• <b>Çukur koruması YOK</b> — pozisyon her zaman tam boy. Usta-5 oynaklık "
+             "yükselince pozisyonu küçültüyordu; Belge-5 küçültmüyor.")
+    L.append("Üçüncüsü en önemlisi: <b>daha çok kazandırıyor, daha derin düşüyor.</b>")
+    L.append("")
+    L.append("━━━━━━━━━━━━━━━")
+    L.append("📊 <b>GEÇMİŞ TEST (2010-2026, 16,5 yıl)</b>")
+    L.append("<code>            Belge-5   Usta-5     QQQ</code>")
+    L.append("<code>yıllık        %46,8    %38,2   %18,4</code>")
+    L.append("<code>en derin ç.  −%55,0   −%38,7  −%35,6</code>")
+    L.append("<code>CAGR/DD        0,85     0,99    0,52</code>")
+    L.append("$10.000 → Belge-5 <b>$5,68M</b> · Usta-5 $2,10M · QQQ $163.400")
+    L.append("")
+    L.append("<b>Yani Belge-5 iki buçuk katı para kazandırıyor</b>, ama çukuru 16 puan "
+             "daha derin ve risk-ayarlı ölçüt (CAGR/DD) Usta-5'in altında. "
+             "16,5 yılda −%40'ın altında geçirdiği gün oranı: Belge-5 %2,7, Usta-5 %0,0. "
+             "En uzun su altı kalma: Belge-5 479 gün, Usta-5 358 gün.")
+    L.append("")
+    L.append("🧾 <b>KÂĞIT TAKİBİ — 1 Haziran 2026'dan, aynı şekilde devam</b>")
+    L.append(f"$10.000 → <b>${m['son']:,.0f}</b>  (<b>{_p(m['roi'])}%</b>)".replace(",", "."))
+    L.append(f"Aynı dönemde TQQQ al-tut {_p(100*(t1/t0-1))}% · QQQ {_p(100*(q1/q0-1))}% · "
+             "Usta-5 −7,9%")
+    L.append("")
+    L.append("<b>Dürüst olalım: bu geçiş, defteri kötüleştiriyor.</b> Usta-5 aynı dönemde "
+             f"−%7,9'daydı, Belge-5 {_p(m['roi'])}%. Sebebi tam olarak yukarıdaki üçüncü fark: "
+             "Belge-5 tam pozisyon taşıdığı için TQQQ'nun −%17,3'ünü olduğu gibi yedi. "
+             "Usta-5 pozisyonu küçülttüğü için zararı yarıya indirmişti.")
+    if acik:
+        L.append(f"Şu an <b>pozisyonda</b> ({_e(acik['tur'])} alım, {_e(acik['giris'])} girişli).")
+    else:
+        L.append("Şu an <b>nakitte</b>.")
+    L.append("")
+    L.append("⏰ Günlük mesaj saati aynı: <b>her işlem günü 00:30</b>.")
+    L.append("")
+    L.append("⚠️ Test 2010'da başlıyor (TQQQ daha eski değil). Çok sayıda varyant denendi; "
+             "gerçek beklenti test rakamlarının altındadır. Kaldıraçlı ETF'ler sermayenin "
+             "tamamının kaybına yol açabilir.")
+    L.append("<i>Yatırım tavsiyesi değildir.</i>")
+    return "\n".join(L)
+
+
 def main():
+    global SECILI
     ap = argparse.ArgumentParser(description="🏆 Usta-5 kâğıt takibi")
     ap.add_argument("--dry-run", action="store_true", help="gönderme, ekrana bas")
+    ap.add_argument("--yontem", default=SECILI, choices=sorted(YONTEMLER),
+                    help="takip edilecek yöntem (varsayılan: belge)")
     ap.add_argument("--announce", action="store_true", help="tanıtım mesajı")
+    ap.add_argument("--gecis", action="store_true", help="yöntem değişikliği duyurusu")
     ap.add_argument("--karne", action="store_true", help="1/2/5/10 yıllık grafikli karne")
     ap.add_argument("--no-refresh", action="store_true", help="veriyi yeniden indirme")
     a = ap.parse_args()
+    SECILI = a.yontem
 
     d, reg, r, m = kos(yenile=not a.no_refresh)
     eski = defter_oku()
@@ -380,13 +498,18 @@ def main():
             print(f"karne gönderildi (grafik + {len(metin)} karakter)")
         return
 
-    metin = tanitim_mesaji(d, reg, r, m) if a.announce else gunluk_mesaj(d, reg, r, m)
+    if a.gecis:
+        metin = gecis_mesaji(d, reg, r, m)
+    elif a.announce:
+        metin = tanitim_mesaji(d, reg, r, m)
+    else:
+        metin = gunluk_mesaj(d, reg, r, m)
     if sorun and not a.announce:
         metin += ("\n\n⚠️ <b>DEFTER UYARISI</b>: kapanmış "
                   f"{len(sorun)} işlem kaydı değişti (veri düzeltmesi olabilir). "
                   "Ayrıntı: ~/.usta5_paper_conflict.json")
         json.dump({"zaman": datetime.now().isoformat(), "sorun": sorun},
-                  open(CAKISMA, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+                  open(CAKISMA(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
     if a.dry_run:
         print(metin)
@@ -402,7 +525,7 @@ def main():
                                for k in ("roi", "cagr", "maxdd", "son", "piyasada",
                                          "ort_pozisyon", "faiz", "maliyet", "dengeleme")},
                    "trades": r["trades"], "acik": r["acik"]},
-                  open(DEFTER, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+                  open(DEFTER(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 
 
@@ -417,9 +540,10 @@ def karne_hesapla(d, reg):
     out = []
     for ad, yil in DONEMLER:
         bas = pd.Timestamp(son) - pd.DateOffset(years=yil)
-        r = M.backtest(d["qqq"], d["tqqq"], reg["score"], d["nakit"],
-                       start=str(bas.date()), end=son, capital=SERMAYE)
-        m = M.stats(r["equity"], r["trades"], r["acik"], r["exposure"], SERMAYE, r)
+        mot = _motor()
+        r = mot.backtest(d["qqq"], d["tqqq"], reg["score"], d["nakit"],
+                         start=str(bas.date()), end=son, capital=SERMAYE, **_y()["kw"])
+        m = mot.stats(r["equity"], r["trades"], r["acik"], r["exposure"], SERMAYE, r)
         cal = r["calendar"]
         bq = M.buy_hold(qc, cal, SERMAYE)
         bt = M.buy_hold(tc, cal, SERMAYE)
@@ -448,7 +572,7 @@ def karne_grafik(karne, yol):
         x = k["cal"]
         ax.plot(x, k["bt"].values, color=TQQQ, lw=1.1, alpha=.75, label="TQQQ al-tut")
         ax.plot(x, k["bq"].values, color=QQQ, lw=1.4, label="QQQ al-tut")
-        ax.plot(x, k["eq"].values, color=USTA, lw=2.2, label="Usta-5")
+        ax.plot(x, k["eq"].values, color=USTA, lw=2.2, label=_y()["ad"].title())
         ax.set_yscale("log")
         def _para(v, _p):
             # Türkçe binlik ayracı. "B" (bin) İngilizce "billion" gibi okunuyordu.
@@ -464,13 +588,13 @@ def karne_grafik(karne, yol):
             s.set_color(IZGARA)
         ax.tick_params(colors=SOLUK, labelsize=8.5)
         m, mq, mt = k["m"], k["mq"], k["mt"]
-        ax.set_title(f"{k['ad']}   Usta-5 {m['roi']:+.0f}%   ·   QQQ {mq['roi']:+.0f}%   ·   TQQQ {mt['roi']:+.0f}%",
+        ax.set_title(f"{k['ad']}   {_y()['ad'].title()} {m['roi']:+.0f}%   ·   QQQ {mq['roi']:+.0f}%   ·   TQQQ {mt['roi']:+.0f}%",
                      color=METIN, fontsize=10.5, fontweight="bold", pad=9)
         ax.text(.015, .965, f"en derin çukur:  Usta-5 {m['maxdd']:.0f}%   QQQ {mq['maxdd']:.0f}%   TQQQ {mt['maxdd']:.0f}%",
                 transform=ax.transAxes, va="top", color=SOLUK, fontsize=8)
     axes[0][0].legend(facecolor=YUZEY, edgecolor=IZGARA, labelcolor=METIN,
                       fontsize=8.5, loc="lower right")
-    fig.suptitle("USTA-5   ·   $10.000 ne olurdu?   (log eksen)",
+    fig.suptitle(f"{_y()['ad']}   ·   $10.000 ne olurdu?   (log eksen)",
                  color=METIN, fontsize=13.5, fontweight="bold", y=.985)
     fig.text(.5, .012, f"sinyal QQQ → işlem TQQQ · son bar {karne[0]['cal'][-1].date()} · "
              "geçmiş performans gelecek getiriyi garanti etmez",
