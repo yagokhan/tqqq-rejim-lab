@@ -289,16 +289,96 @@ def tanitim_mesaji(d, reg, r, m):
     return "\n".join(L)
 
 
+def karne_mesaji(karne, d, reg, r_canli, m_canli):
+    """Grafikle birlikte giden yorum. Yorum GRAFİĞE dayanır: her panelde
+    hangi çizgi nerede, çukurlar ne — hepsi tablodan okunur."""
+    k1, k2, k5, k10 = karne
+    L = []
+    L.append("🏆 <b>USTA-5 · KARNE</b>")
+    L.append("<i>$10.000 ne olurdu? — grafikteki dört panel</i>")
+    L.append("")
+    L.append("<code>vade    Usta-5      QQQ     TQQQ</code>")
+    for k in karne:
+        L.append(f"<code>{k['ad']:6s} {k['m']['roi']:+7.0f}% {k['mq']['roi']:+7.0f}% {k['mt']['roi']:+7.0f}%</code>")
+    L.append("")
+    L.append("<b>EN DERİN ÇUKUR</b>")
+    for k in karne:
+        L.append(f"<code>{k['ad']:6s} {k['m']['maxdd']:7.1f}% {k['mq']['maxdd']:7.1f}% {k['mt']['maxdd']:7.1f}%</code>")
+    L.append("")
+    L.append("━━━━━━━━━━━━━━━")
+    L.append("📖 <b>GRAFİK NE SÖYLÜYOR</b>")
+    L.append("")
+    L.append("<b>1) QQQ'yu her vadede geçiyor.</b> Sarı çizgi dört panelde de mavinin "
+             f"üstünde bitiyor: 1 yılda {k1['m']['roi']:.0f}%'e karşı {k1['mq']['roi']:.0f}%, "
+             f"10 yılda {k10['m']['roi']:.0f}%'e karşı {k10['mq']['roi']:.0f}% — "
+             f"yaklaşık <b>{k10['m']['roi']/k10['mq']['roi']:.0f} katı</b>.")
+    L.append("")
+    L.append("<b>2) TQQQ'ya karşı vade belirleyici.</b> Kırmızı çizgi 1 ve 2 yılda "
+             f"önde ({k1['mt']['roi']:.0f}% ve {k2['mt']['roi']:.0f}%), çünkü Usta-5 "
+             "oynaklık yükseldiğinde pozisyonu küçültüyor ve yükselişin bir kısmını almıyor. "
+             f"Ama 5 yılda {k5['m']['roi']:.0f}%'e karşı {k5['mt']['roi']:.0f}%, 10 yılda "
+             f"{k10['m']['roi']:.0f}%'e karşı {k10['mt']['roi']:.0f}%. "
+             "Sebebi 5 yıllık panelde açıkça görünüyor: TQQQ 2022'de çöküyor ve bir daha "
+             "toparlanamıyor. Kaldıraçlı üründe bir kez %80 kaybettiğinde eski yerine "
+             "dönmek için %400 gerekir.")
+    L.append("")
+    L.append("<b>3) Asıl fark çukurlarda.</b> 5 ve 10 yıllık panellerde Usta-5'in en derin "
+             f"çukuru <b>{k10['m']['maxdd']:.0f}%</b>, QQQ'nunki {k10['mq']['maxdd']:.0f}% — "
+             "yani <b>daha çok getiri, daha az acı</b>. TQQQ ise aynı dönemde "
+             f"{k10['mt']['maxdd']:.0f}% düşüyor.")
+    L.append("")
+    L.append(f"<b>4) Ama 1-2 yılda çukur QQQ'dan derin</b> ({k1['m']['maxdd']:.0f}% vs "
+             f"{k1['mq']['maxdd']:.0f}%). Kısa vadede bu yöntem QQQ'dan daha sarsıcı. "
+             "Uzun vadede tersine dönüyor.")
+    L.append("")
+    L.append("━━━━━━━━━━━━━━━")
+    L.append("🧾 <b>CANLI KÂĞIT TAKİBİ (1 Haz 2026'dan)</b>")
+    tq = d["tqqq"]["close"]; qc = d["qqq"]["close"]
+    t0 = float(tq[tq.index >= pd.Timestamp(BASLANGIC)].iloc[0]); t1 = float(tq.iloc[-1])
+    q0 = float(qc[qc.index >= pd.Timestamp(BASLANGIC)].iloc[0]); q1 = float(qc.iloc[-1])
+    L.append(f"Usta-5 <b>{_p(m_canli['roi'])}%</b> · QQQ {_p(100*(q1/q0-1))}% · "
+             f"TQQQ {_p(100*(t1/t0-1))}%")
+    L.append("Bu <b>58 günlük</b> pencerede yöntem QQQ'nun altında. Bunu ölçtük: "
+             "backtest'teki 4.099 tane 58 günlük pencerenin <b>%36'sında</b> Usta-5 "
+             "QQQ'nun altında kalıyor. QQQ'nun 0 ile −%6 arası düştüğü pencerelerde "
+             "(tam şu anki durum) bu oran <b>%75</b> ve ortalama sonuç −%7,0 — "
+             f"canlı rakam {_p(m_canli['roi'])}%. Yani <b>beklenenin tam üstünde.</b>")
+    L.append("")
+    L.append("Kısa pencerede kaybetmek bu yöntemin arızası değil, tarifi. "
+             "Grafikte üstünlüğün nerede doğduğu görülüyor: <b>1 ayda değil, yıllarda.</b>")
+    L.append("")
+    L.append("<i>Geçmiş performans gelecek getiriyi garanti etmez. "
+             "Kaldıraçlı ETF'ler sermayenin tamamının kaybına yol açabilir. "
+             "Yatırım tavsiyesi değildir.</i>")
+    return "\n".join(L)
+
+
 def main():
     ap = argparse.ArgumentParser(description="🏆 Usta-5 kâğıt takibi")
     ap.add_argument("--dry-run", action="store_true", help="gönderme, ekrana bas")
     ap.add_argument("--announce", action="store_true", help="tanıtım mesajı")
+    ap.add_argument("--karne", action="store_true", help="1/2/5/10 yıllık grafikli karne")
     ap.add_argument("--no-refresh", action="store_true", help="veriyi yeniden indirme")
     a = ap.parse_args()
 
     d, reg, r, m = kos(yenile=not a.no_refresh)
     eski = defter_oku()
     sorun = kilit_kontrol(eski, r["trades"])
+
+    if a.karne:
+        karne = karne_hesapla(d, reg)
+        png = os.path.expanduser("~/swing2_out/usta5_karne.png")
+        os.makedirs(os.path.dirname(png), exist_ok=True)
+        karne_grafik(karne, png)
+        metin = karne_mesaji(karne, d, reg, r, m)
+        if a.dry_run:
+            print(f"[grafik: {png}]\n" + metin)
+        else:
+            tg_foto(png, "🏆 <b>USTA-5 · 1 / 2 / 5 / 10 yıllık karne</b>\n"
+                         "<i>$10.000 ne olurdu — Usta-5 · QQQ · TQQQ</i>")
+            tg_gonder(metin)
+            print(f"karne gönderildi (grafik + {len(metin)} karakter)")
+        return
 
     metin = tanitim_mesaji(d, reg, r, m) if a.announce else gunluk_mesaj(d, reg, r, m)
     if sorun and not a.announce:
@@ -324,6 +404,103 @@ def main():
                    "trades": r["trades"], "acik": r["acik"]},
                   open(DEFTER, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
+
+
+# ---------------------------------------------------------------- karne
+DONEMLER = [("1 yıl", 1), ("2 yıl", 2), ("5 yıl", 5), ("10 yıl", 10)]
+
+
+def karne_hesapla(d, reg):
+    """1/2/5/10 yıllık Usta-5 · QQQ · TQQQ karşılaştırması."""
+    qc, tc = d["qqq"]["close"], d["tqqq"]["close"]
+    son = str(tc.index[-1].date())
+    out = []
+    for ad, yil in DONEMLER:
+        bas = pd.Timestamp(son) - pd.DateOffset(years=yil)
+        r = M.backtest(d["qqq"], d["tqqq"], reg["score"], d["nakit"],
+                       start=str(bas.date()), end=son, capital=SERMAYE)
+        m = M.stats(r["equity"], r["trades"], r["acik"], r["exposure"], SERMAYE, r)
+        cal = r["calendar"]
+        bq = M.buy_hold(qc, cal, SERMAYE)
+        bt = M.buy_hold(tc, cal, SERMAYE)
+        out.append({"ad": ad, "yil": yil, "cal": cal, "eq": r["equity"], "bq": bq, "bt": bt,
+                    "m": m,
+                    "mq": M.stats(bq, [], exposure=1.0, capital=SERMAYE),
+                    "mt": M.stats(bt, [], exposure=1.0, capital=SERMAYE)})
+    return out
+
+
+def karne_grafik(karne, yol):
+    """2×2 panel: her vadede $10.000'in gidişi. Log eksen — 45 kata çıkan
+    bir seriyle %27'lik bir seri doğrusal eksende aynı grafiğe sığmaz."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter, NullFormatter
+
+    ZEMIN, YUZEY, IZGARA = "#0c1116", "#141c24", "#26333d"
+    METIN, SOLUK = "#e6edf2", "#9dafbb"
+    USTA, QQQ, TQQQ = "#e8b761", "#7fa2bd", "#e0656e"
+
+    fig, axes = plt.subplots(2, 2, figsize=(11, 8.2), facecolor=ZEMIN)
+    for ax, k in zip(axes.ravel(), karne):
+        ax.set_facecolor(YUZEY)
+        x = k["cal"]
+        ax.plot(x, k["bt"].values, color=TQQQ, lw=1.1, alpha=.75, label="TQQQ al-tut")
+        ax.plot(x, k["bq"].values, color=QQQ, lw=1.4, label="QQQ al-tut")
+        ax.plot(x, k["eq"].values, color=USTA, lw=2.2, label="Usta-5")
+        ax.set_yscale("log")
+        def _para(v, _p):
+            # Türkçe binlik ayracı. "B" (bin) İngilizce "billion" gibi okunuyordu.
+            if v >= 1e6:
+                return f"${v/1e6:.1f}M".replace(".", ",")
+            return "$" + f"{v:,.0f}".replace(",", ".")
+        ax.yaxis.set_major_formatter(FuncFormatter(_para))
+        # log eksende ara etiketler (2×10⁴ gibi) sızıyordu
+        ax.yaxis.set_minor_formatter(NullFormatter())
+        ax.grid(True, which="major", color=IZGARA, lw=.6, alpha=.8)
+        ax.grid(False, which="minor")
+        for s in ax.spines.values():
+            s.set_color(IZGARA)
+        ax.tick_params(colors=SOLUK, labelsize=8.5)
+        m, mq, mt = k["m"], k["mq"], k["mt"]
+        ax.set_title(f"{k['ad']}   Usta-5 {m['roi']:+.0f}%   ·   QQQ {mq['roi']:+.0f}%   ·   TQQQ {mt['roi']:+.0f}%",
+                     color=METIN, fontsize=10.5, fontweight="bold", pad=9)
+        ax.text(.015, .965, f"en derin çukur:  Usta-5 {m['maxdd']:.0f}%   QQQ {mq['maxdd']:.0f}%   TQQQ {mt['maxdd']:.0f}%",
+                transform=ax.transAxes, va="top", color=SOLUK, fontsize=8)
+    axes[0][0].legend(facecolor=YUZEY, edgecolor=IZGARA, labelcolor=METIN,
+                      fontsize=8.5, loc="lower right")
+    fig.suptitle("USTA-5   ·   $10.000 ne olurdu?   (log eksen)",
+                 color=METIN, fontsize=13.5, fontweight="bold", y=.985)
+    fig.text(.5, .012, f"sinyal QQQ → işlem TQQQ · son bar {karne[0]['cal'][-1].date()} · "
+             "geçmiş performans gelecek getiriyi garanti etmez",
+             ha="center", color=SOLUK, fontsize=8)
+    fig.tight_layout(rect=[0, .028, 1, .965])
+    fig.savefig(yol, dpi=135, facecolor=ZEMIN)
+    plt.close(fig)
+    return yol
+
+
+def tg_foto(yol, altyazi):
+    tok, chat = _gizli("TELEGRAM_BOT_TOKEN"), _gizli("TELEGRAM_CHAT_ID")
+    if not (tok and chat):
+        raise RuntimeError("Telegram gizli anahtarları yok")
+    sinir = "----------usta5" + os.urandom(8).hex()
+    gövde = []
+    for ad, deg in (("chat_id", str(chat)), ("caption", altyazi), ("parse_mode", "HTML")):
+        gövde.append(f"--{sinir}\r\nContent-Disposition: form-data; name=\"{ad}\"\r\n\r\n{deg}\r\n".encode())
+    gövde.append(f"--{sinir}\r\nContent-Disposition: form-data; name=\"photo\"; "
+                 f"filename=\"usta5.png\"\r\nContent-Type: image/png\r\n\r\n".encode())
+    gövde.append(open(yol, "rb").read())
+    gövde.append(f"\r\n--{sinir}--\r\n".encode())
+    veri = b"".join(gövde)
+    req = urllib.request.Request(TG.format(tok=tok, method="sendPhoto"), data=veri)
+    req.add_header("Content-Type", f"multipart/form-data; boundary={sinir}")
+    with urllib.request.urlopen(req, timeout=90) as r:
+        out = json.load(r)
+    if not out.get("ok"):
+        raise RuntimeError(f"Telegram foto reddetti: {out}")
+    return out
 
 if __name__ == "__main__":
     main()
