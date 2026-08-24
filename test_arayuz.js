@@ -95,7 +95,9 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     const tbl = store['bt-trades'].innerHTML || '';
     ok(cfg.length > 0, `${y}: başlık satırı boş`);
     ok(met.length > 0, `${y}: metrik kartları boş`);
-    ok((tbl.match(/Maks kâr|Maks zarar/g) || []).length === 2, `${y}: MFE/MAE sütunları eksik`);
+    ok((tbl.match(/>Maks kâr</g) || []).length === 1 &&
+       (tbl.match(/>Maks zarar</g) || []).length === 1,
+       `${y}: MFE/MAE sütun BAŞLIKLARI eksik`);
     // GRAFİKLER: sermaye eğrisi + sinyal fiyat + osilatör = en az 3
     const c = global.__charts;
     ok(c.length >= 3, `${y}: yalnız ${c.length} grafik kuruldu (en az 3 olmalı) — ` +
@@ -103,9 +105,32 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     ok(c.some(x => x.id === 'eqchart'), `${y}: sermaye eğrisi çizilmedi`);
     ok(c.some(x => x.id === 'sigprice'), `${y}: sinyal fiyat grafiği çizilmedi`);
     ok(c.some(x => x.id === 'sigrsi'), `${y}: osilatör grafiği çizilmedi`);
+    // ── MaxDD NEREDE: metrik ↔ tablo işaretleri tutarlı mı ──
+    // Bu ölçü günlük portföy değerinden gelir; tepesi/dibi bir işlemin
+    // ORTASINA düşebilir. İşaretler sayılarla birebir uyuşmalı.
+    const not = store['bt-dd-note'].innerHTML || '';
+    const mm = d.metrics || {};
+    ok(!!mm.dd_trough && !!mm.dd_peak, `${y}: metrics.dd_peak/dd_trough yok`);
+    ok(not.includes(mm.dd_peak) && not.includes(mm.dd_trough),
+       `${y}: çukur özeti satırı tarihleri göstermiyor`);
+    const bekDip = d.trades.filter(t => t.dd_dip).length;
+    const bekTepe = d.trades.filter(t => t.dd_tepe).length;
+    const bekAra = d.trades.filter(t => t.dd_ara).length;
+    ok((tbl.match(/ddb d"/g) || []).length === bekDip, `${y}: dip rozeti sayısı tutmuyor`);
+    ok((tbl.match(/ddb t"/g) || []).length === bekTepe, `${y}: tepe rozeti sayısı tutmuyor`);
+    ok((tbl.match(/class="ddrow"/g) || []).length === bekAra, `${y}: çukur satırı sayısı tutmuyor`);
+    ok(bekDip <= 1 && bekTepe <= 1, `${y}: birden fazla tepe/dip işaretlenmiş`);
+    // dip işaretli işlem GERÇEKTEN dip gününü kapsıyor mu
+    for (const t of d.trades.filter(x => x.dd_dip))
+      ok(iso(t.entry_date) <= mm.dd_trough && mm.dd_trough <= iso(t.exit_date),
+         `${y}: dip rozeti yanlış işlemde (${t.entry_date}→${t.exit_date} ∌ ${mm.dd_trough})`);
+    // panodaki max_dd ile çukur derinliği aynı sayı olmalı
+    ok(Math.abs((mm.dd_span || 0) - (mm.max_dd || 0)) < 0.15,
+       `${y}: dd_span ${mm.dd_span} ≠ max_dd ${mm.max_dd}`);
+
     const hataMetni = store['errbox'].textContent || '';
     ok(!hataMetni, `${y}: hata kutusu doldu → "${hataMetni.slice(0,90)}"`);
-    console.log(`  ${y.padEnd(7)} ✓ ${c.length} grafik (${c.map(x=>x.id+':'+x.seri).join(' ')}) ${cfg.slice(0, 40)}…`);
+    console.log(`  ${y.padEnd(7)} ✓ ${c.length} grafik · çukur ${mm.dd_span}% ${mm.dd_peak}→${mm.dd_trough} (tepe:${bekTepe} dip:${bekDip} pencere:${bekAra} işlem)`);
   }
 
   console.log('\nPanel görünürlüğü:');

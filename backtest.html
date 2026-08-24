@@ -46,6 +46,12 @@ th{color:var(--muted);background:var(--elev);cursor:pointer;position:sticky;top:
 .pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700}
 .pill.g{background:rgba(39,194,129,.16);color:var(--green)}.pill.r{background:rgba(255,93,108,.16);color:var(--red)}
 .pill.a{background:rgba(245,177,76,.16);color:var(--amber)}.pill.b{background:rgba(90,162,255,.16);color:var(--blue)}
+/* MaxDD penceresi: çukurun tepesi/dibi bir işlemin ORTASINA düşebilir */
+tr.ddrow td{background:rgba(255,93,108,.055)}
+tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
+.ddb{display:inline-block;margin-left:5px;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700;letter-spacing:.02em;vertical-align:middle}
+.ddb.t{background:rgba(90,162,255,.18);color:var(--blue)}
+.ddb.d{background:rgba(255,93,108,.20);color:var(--red)}
 .hide{display:none}
 .foot{font-size:11px;color:var(--muted);text-align:center;margin-top:22px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
@@ -188,6 +194,23 @@ th{color:var(--muted);background:var(--elev);cursor:pointer;position:sticky;top:
             <option value="50">Çok gevşek — %50 · çukur −%50 · yıllık %43</option>
             <option value="0">KAPALI — tam pozisyon · çukur −%61 · yıllık %55</option>
           </select></label>
+        <label class="fld" title="Pozisyon, GİRİŞ fiyatına göre bu kadar kâra geçince bir kısmı satılır — pozisyon başına BİR KEZ. ÖLÇÜLDÜ (2010-2026, %50 satışla, çukur koruması AÇIK): +%50→0,96 (14 satış) · +%75→0,97 (10) · +%100→0,99 ⭐ (8) · +%150→0,99 (3) · +%200→0,99 (3) · KAPALI→0,99 (0). DİKKAT: çukur koruması AÇIKKEN bu ayar neredeyse hiçbir şeyi değiştirmez — çukur her koşulda −%38,7 kalıyor, çünkü oynaklık dengelemesi satılan payı hemen geri alıyor. Ayar asıl çukur koruması KAPALIYKEN iş yapar: +%50→1,02 · +%100→0,90 · +%200→0,84 · KAPALI→0,88."><span class="kicker">Kâr satışı eşiği</span>
+          <select id="usHalfGain">
+            <option value="50">+%50 · 14 satış · CAGR/DD 0,96</option>
+            <option value="75">+%75 · 10 satış · 0,97</option>
+            <option value="100" selected>+%100 ⭐ · 8 satış · 0,99</option>
+            <option value="150">+%150 · 3 satış · 0,99</option>
+            <option value="200">+%200 · 3 satış · 0,99</option>
+            <option value="0">KAPALI — hiç kâr satışı yok · 0,99</option>
+          </select></label>
+        <label class="fld" title="Eşiğe gelince pozisyonun NE KADARI satılır. %100 seçilirse pozisyon tamamen kapanır; kurallar izin verirse ertesi barda yeniden girilebilir. ÖLÇÜLDÜ (+%100 eşiğiyle, çukur koruması AÇIK): %25→0,99 · %33→0,99 · %50→0,99 ⭐ · %75→0,99 · %100→0,98 — yani koruma açıkken oran fiilen etkisiz. Oran ancak çukur koruması KAPALI ve eşik düşükken belirginleşiyor (+%50 eşiğinde): %25→0,95 · %50→1,02 · %75→1,06 · %100→0,91. UYARI: oradaki 1,06 YALITILMIŞ bir tepe — komşusu (+%100 eşiği, %75 oran) 0,89. Ev kuralımıza göre aday sayılmaz, yalnız ölçüm olarak duruyor."><span class="kicker">Satılacak oran</span>
+          <select id="usHalfSell">
+            <option value="25">%25 — dörtte biri · 0,99</option>
+            <option value="33">%33 — üçte biri · 0,99</option>
+            <option value="50" selected>%50 ⭐ — yarısı · 0,99</option>
+            <option value="75">%75 — dörtte üçü · 0,99</option>
+            <option value="100">%100 — tamamı, pozisyon kapanır · 0,98</option>
+          </select></label>
         <label class="fld" title="Her dolumda tek yön. 0 → 0,98 · 5 bps → 0,98 · 10 bps → 0,96 CAGR/DD; yöntem maliyete dayanıklı."><span class="kicker">İşlem maliyeti (bps)</span>
           <select id="usMaliyet">
             <option value="5" selected>5 bps ⭐ gerçekçi</option>
@@ -223,6 +246,23 @@ th{color:var(--muted);background:var(--elev);cursor:pointer;position:sticky;top:
           <select id="blDolum">
             <option value="acilis" selected>Ertesi gün AÇILIŞ (belge)</option>
             <option value="kapanis">Aynı barın kapanışı (teşhis — diğer yöntemlerin konvansiyonu)</option>
+          </select></label>
+        <label class="fld" title="Belgede: pozisyon +%100 kâra geçince YARISI satılır, pozisyon başına bir kez. Burada hem eşik hem oran seçilebilir. DİKKAT — Usta-5’ten farkı: Belge-5’te oynaklık hedeflemesi YOKTUR, o yüzden bu ayar gerçekten ısırır (Usta-5’te dengeleme satılanı geri aldığı için etkisiz kalıyordu). ÖLÇÜLDÜ (2010-2026, %50 satışla, kapanmış hafta): +%50→0,79 · +%75→0,88 · +%100→0,85 ⭐ · +%150→0,72 · +%200→0,75 · KAPALI→0,80. +%75 tam dönemde daha iyi görünüyor ama pencerelere dayanmıyor: 1y 3,17 vs 3,35 · 2y 0,70 vs 0,82 · 5y 0,74 vs 0,76 · 10y berabere — yani belgenin kendi +%100’ü yerinde duruyor."><span class="kicker">Kâr satışı eşiği</span>
+          <select id="blHalfGain">
+            <option value="50">+%50 · 12 satış · CAGR/DD 0,79</option>
+            <option value="75">+%75 · 11 satış · 0,88</option>
+            <option value="100" selected>+%100 ⭐ belge · 8 satış · 0,85</option>
+            <option value="150">+%150 · 3 satış · 0,72</option>
+            <option value="200">+%200 · 3 satış · 0,75</option>
+            <option value="0">KAPALI — hiç kâr satışı yok · 0,80</option>
+          </select></label>
+        <label class="fld" title="Eşiğe gelince pozisyonun NE KADARI satılır; belgede yarısı. %100 seçilirse pozisyon tamamen kapanır ve kurallar izin verirse yeniden girilir. ÖLÇÜLDÜ (+%100 eşiğiyle, kapanmış hafta): %25→0,84 · %33→0,85 · %50→0,85 ⭐ · %75→0,80 · %100→0,80. Oran çukuru da oynatıyor: %25’te −%58,0, %50’de −%55,0, %100’de −%61,7. En dikkat çekici hücre GELİŞEN hafta okumasında +%50 eşiği + %75 oran: tam dönem 0,96 ve çukur −%46,6 (varsayılan 0,81 / −%63,0). Ama pencerelere DAYANMIYOR — 1y 2,20 vs 3,24 · 2y 1,19 vs 1,73 · 10y 1,52 vs 1,56; yalnız 5 yıl ve tam dönemde öne geçiyor (2/5). Ev kuralımıza göre aday değil."><span class="kicker">Satılacak oran</span>
+          <select id="blHalfSell">
+            <option value="25">%25 — dörtte biri · 0,84</option>
+            <option value="33">%33 — üçte biri · 0,85</option>
+            <option value="50" selected>%50 ⭐ belge — yarısı · 0,85</option>
+            <option value="75">%75 — dörtte üçü · 0,80</option>
+            <option value="100">%100 — tamamı, pozisyon kapanır · 0,80</option>
           </select></label>
         <label class="fld" title="Belgede 5 bps. Her dolumda tek yön uygulanır (alışa da satışa da). 0 = maliyetsiz (Makro-5 konvansiyonu)."><span class="kicker">İşlem maliyeti (bps)</span>
           <select id="blMaliyet">
@@ -288,7 +328,8 @@ th{color:var(--muted);background:var(--elev);cursor:pointer;position:sticky;top:
       <div class="card" title="İşlemlerin nasıl kapandığının dağılımı: TP=hedef, Kısmi=kısmi kâr, Trail=süren stop, Stop=ilk stop, MA8=MA altı kapanış, Gün-sonu."><div class="kicker" style="margin-bottom:8px;">Çıkış dağılımı</div><div id="bt-outcomes" class="mono"></div></div>
       <div class="card" id="bt-grid-wrap" style="display:none;" title="Grid-search açıkken: taranan parametre kombinasyonları, ROI'ye göre."><div class="kicker" style="margin-bottom:8px;">Grid-Search (ROI'ye göre)</div><div class="scroll"><table id="bt-grid"></table></div></div>
       <div class="card" title="Yıl × ay getiri ısı tablosu; sağda yıllık toplam."><div class="kicker" style="margin-bottom:8px;">Aylık getiri (%)</div><div class="scroll"><table id="bt-monthly"></table></div></div>
-      <div class="card" title="Kapanan tüm işlemler: giriş/çıkış tarihi ve fiyatı, P&L, % ve sonuç etiketi."><div class="kicker" style="margin-bottom:8px;">İşlemler (<span id="bt-trade-n">0</span>) <span class="muted" style="font-weight:400;font-size:11px;">— satıra tıkla → giriş/çıkış mum grafiği + o işlemde görülen maks kâr/zarar</span></div><div class="scroll"><table id="bt-trades"></table></div></div>
+      <div class="card" title="Kapanan tüm işlemler: giriş/çıkış tarihi ve fiyatı, P&L, % ve sonuç etiketi."><div class="kicker" style="margin-bottom:8px;">İşlemler (<span id="bt-trade-n">0</span>) <span class="muted" style="font-weight:400;font-size:11px;">— satıra tıkla → giriş/çıkış mum grafiği + o işlemde görülen maks kâr/zarar</span></div>
+        <div id="bt-dd-note" class="mono muted" style="font-size:11px;margin:-2px 0 8px;"></div><div class="scroll"><table id="bt-trades"></table></div></div>
       <div class="card" id="bt-trade-chart-card" style="display:none;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:10px;flex-wrap:wrap;">
           <div class="kicker" id="bt-trade-chart-title">İşlem Grafiği</div>
@@ -447,6 +488,8 @@ function buildUstaPayload(){
               maliyet_bps: ($('usMaliyet') ? parseFloat($('usMaliyet').value) : 5),
               nakit_faiz:  ($('usFaiz') ? $('usFaiz').value === '1' : true),
               bilesik:     ($('usBilesik') ? $('usBilesik').value === '1' : true),
+              half_gain:   ($('usHalfGain') ? parseFloat($('usHalfGain').value) : 100),
+              half_sell:   ($('usHalfSell') ? parseFloat($('usHalfSell').value) : 50),
               weekly_mode: 'developing',   // ölçümle seçildi, sabit
               period: $('period').value };
   const sd=$('start').value, ed=$('end').value;
@@ -457,6 +500,8 @@ function buildUstaPayload(){
 // 🧾 Belge-5: eşikler ve faktörler kilitli; yalnız belgenin motor ayarları seçilebilir.
 function buildBelgePayload(){
   const p = { weekly_mode: ($('blWmode') ? $('blWmode').value : 'closed'),
+              half_gain:   ($('blHalfGain') ? parseFloat($('blHalfGain').value) : 100),
+              half_sell:   ($('blHalfSell') ? parseFloat($('blHalfSell').value) : 50),
               dolum:       ($('blDolum') ? $('blDolum').value : 'acilis'),
               maliyet_bps: ($('blMaliyet') ? parseFloat($('blMaliyet').value) : 5),
               nakit_faiz:  ($('blFaiz') ? $('blFaiz').value === '1' : true),
@@ -504,6 +549,32 @@ window.addEventListener('unhandledrejection', e=>{
 
 const F=(x,d=2)=> (x==null||isNaN(x))?'—':Number(x).toLocaleString('tr-TR',{minimumFractionDigits:d,maximumFractionDigits:d});
 const Fp=(x,d=1)=> (x==null||isNaN(x))?'—':((x>=0?'+':'')+Number(x).toLocaleString('tr-TR',{minimumFractionDigits:d,maximumFractionDigits:d})+'%');
+
+// ═════════ MaxDD'nin NEREDE yaşandığı ═════════
+// Çukur, GÜNLÜK portföy değerinden ölçülür (açık pozisyonun gerçekleşmemiş
+// zararı dahil). Bu yüzden tepesi de dibi de bir işlemin ORTASINA düşebilir:
+// dip, satırda KÂRLI görünen bir işlemin içinde olabilir. Tablo bunu tek
+// başına gösteremiyordu — sayılar "tutmuyor" gibi görünüyordu.
+const ddSinif=t=> (t && t.dd_ara) ? ' class="ddrow"' : '';
+const ddRozet=t=>{
+  if(!t) return '';
+  let r='';
+  if(t.dd_tepe) r+=' <span class="ddb t" title="En derin çukurun ZİRVESİ bu işlemin içinde: portföy buradan düşmeye başladı. O gün pozisyon gerçekleşmemiş kârdaydı — satırdaki % bunu göstermez.">tepe</span>';
+  if(t.dd_dip)  r+=' <span class="ddb d" title="En derin çukurun DİBİ bu işlemin içinde: portföyün en düşük günü. Satır kârlı kapanmış olsa bile dip buraya düşebilir — Maks zarar sütununa bak.">dip</span>';
+  return r;
+};
+function ddNot(m){
+  const el=$('bt-dd-note'); if(!el) return;
+  if(!m || !m.dd_trough){ el.innerHTML=''; return; }
+  el.innerHTML =
+    `<b style="color:var(--red);">En derin çukur ${Fp(m.dd_span)}</b> · tepe `
+    + `<b>${m.dd_peak}</b> $${F(m.dd_peak_eq,0)} → dip <b>${m.dd_trough}</b> $${F(m.dd_trough_eq,0)}`
+    + (m.dd_days!=null ? ` · ${m.dd_days} gün` : '')
+    + ` — aşağıda <span class="ddb t">tepe</span><span class="ddb d">dip</span> etiketli ve `
+    + `soldan kırmızı çizgili satırlar bu pencerede. Çukur günlük portföy değerinden `
+    + `ölçülür (açık pozisyonun gerçekleşmemiş zararı dahil), o yüzden tek bir işlemin `
+    + `yüzdesinden derin olabilir.`;
+}
 
 // ═════════ İşlem mum grafiği (AL → kısmi TP → tam SAT) ═════════
 let btTradesBT=[], btPeriodBT='2y';
@@ -712,7 +783,7 @@ function renderSarkac(d){
     ['ROI', Fp(m.roi), cls(m.roi), 'Toplam getiri (bileşik).'],
     ['CAGR', Fp(m.cagr), cls(m.cagr), 'Yıllık bileşik getiri — çok yıllı kıyasın doğru ölçüsü.'],
     [benchLabel+' CAGR', Fp(m.bench_cagr), cls(m.bench_cagr), 'Aynı dönemde QQQ (piyasa) al-tut yıllık bileşik getirisi — kıyas.'],
-    ['Max DD', Fp(m.max_dd), 'neg', 'En büyük tepe→dip düşüş. TQQQ 3× kaldıraçlıdır.'],
+    ['Max DD', Fp(m.max_dd), 'neg', 'En büyük tepe→dip düşüş — her günün KAPANIŞINDAKİ portföy değeri üzerinden, açık pozisyonun gerçekleşmemiş zararı dahil. Bu yüzden tek tek işlem satırlarından derin olabilir: tepe de dip de bir işlemin ortasına düşebilir. Nerede olduğunu İşlemler tablosunda işaretledik. TQQQ 3× kaldıraçlıdır.'],
     ['CAGR/DD', F(m.cagr_dd), cls((m.cagr_dd||0)-(m.bench_cagr_dd||0)),
      'Risk-ayarlı: yıllık getiri ÷ en derin çukur. Kıyas: '+F(m.bench_cagr_dd)+' (QQQ al-tut).'],
     ['Sharpe', F(m.sharpe), cls((m.sharpe||0)-(m.bench_sharpe||0)),
@@ -775,11 +846,12 @@ function renderSarkac(d){
       +`<td class="${r.spy_pct>=0?'pos':'neg'} muted">${r.spy_pct==null?'—':Fp(r.spy_pct)}</td>`
       +`<td class="${r.alpha_pct>=0?'pos':'neg'}"><b>${r.alpha_pct==null?'—':Fp(r.alpha_pct)}</b></td></tr>`).join('')+'</tbody>';
 
+  ddNot(d.metrics);
   const tr=d.trades||[]; $('bt-trade-n').textContent=tr.length;
   btTradesBT = tr; btPeriodBT = c.period || '2y';
   $('bt-trade-chart-card').style.display='none';
   $('bt-trades').innerHTML='<thead><tr><th>Sembol</th><th>Giriş t.</th><th>Çıkış t.</th><th>Giriş</th><th>Çıkış</th><th>P&L</th><th>%</th><th title="MFE — işlem AÇIKKEN görülen en iyi fiyatın giriş fiyatına göre farkı. Giriş ve çıkış GÜNLERİ dahil, gün içi yüksek/düşükten ölçülür.">Maks kâr</th><th title="MAE — işlem AÇIKKEN görülen en kötü fiyatın giriş fiyatına göre farkı. Pozisyonun ne kadar ters gittiğini gösterir; sonuç kârlı olsa bile derin olabilir.">Maks zarar</th><th title="RSI giriş seviyesi">RSI</th><th>Sonuç</th></tr></thead><tbody>'+
-    tr.map((t,i)=>`<tr onclick="showTrade(${i})" style="cursor:pointer;" title="Mum grafiğini aç"><td>${t.symbol}</td><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${F(t.entry)}</td><td>${F(t.exit)}</td><td class="${t.pnl>=0?'pos':'neg'}">${F(t.pnl,0)}</td><td class="${t.pnl_pct>=0?'pos':'neg'}">${Fp(t.pnl_pct)}</td><td class="${(t.mfe_pct||0)>=0?'pos':'neg'}">${t.mfe_pct==null?'—':Fp(t.mfe_pct)}</td><td class="${(t.mae_pct||0)>=0?'pos':'neg'}">${t.mae_pct==null?'—':Fp(t.mae_pct)}</td><td class="muted">${t.score}</td><td><span class="pill ${t.pnl>=0?'g':'r'}">${t.outcome}</span></td></tr>`).join('')+'</tbody>';
+    tr.map((t,i)=>`<tr${ddSinif(t)} onclick="showTrade(${i})" style="cursor:pointer;" title="Mum grafiğini aç"><td>${t.symbol}${ddRozet(t)}</td><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${F(t.entry)}</td><td>${F(t.exit)}</td><td class="${t.pnl>=0?'pos':'neg'}">${F(t.pnl,0)}</td><td class="${t.pnl_pct>=0?'pos':'neg'}">${Fp(t.pnl_pct)}</td><td class="${(t.mfe_pct||0)>=0?'pos':'neg'}">${t.mfe_pct==null?'—':Fp(t.mfe_pct)}</td><td class="${(t.mae_pct||0)>=0?'pos':'neg'}">${t.mae_pct==null?'—':Fp(t.mae_pct)}</td><td class="muted">${t.score}</td><td><span class="pill ${t.pnl>=0?'g':'r'}">${t.outcome}</span></td></tr>`).join('')+'</tbody>';
   $('bt-results').scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 
@@ -793,8 +865,8 @@ function renderRejim(d){
   const us = c.method === 'usta';                  // 🏆 Usta-5 (ölçümle seçilmiş bileşim)
   const mk = c.method === 'makro' || dy;           // ikisi de MAKRO faktörlü / maliyetsiz
   $('bt-cfgline').textContent =
-    (us ? `🏆 Usta-5 · ${c.n_factors} piyasa faktörü · ${c.vol_hedef ? 'çukur koruması %'+c.vol_hedef : 'çukur koruması KAPALI'} · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'açık':'kapalı'}`
-        : bl ? `🧾 Belge-5 · ${c.n_factors} faktör (KRE·GEN·DOL·REE·LİK) · ${c.dolum==='acilis'?'ertesi gün AÇILIŞ':'aynı kapanış'} dolumu · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'AÇIK ('+c.nakit_seri+')':'kapalı'}`
+    (us ? `🏆 Usta-5 · ${c.n_factors} piyasa faktörü · ${c.vol_hedef ? 'çukur koruması %'+c.vol_hedef : 'çukur koruması KAPALI'} · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'açık':'kapalı'} · ${c.half_gain ? 'kâr satışı +%'+c.half_gain+'’de %'+c.half_sell : 'kâr satışı KAPALI'}`
+        : bl ? `🧾 Belge-5 · ${c.n_factors} faktör (KRE·GEN·DOL·REE·LİK) · ${c.dolum==='acilis'?'ertesi gün AÇILIŞ':'aynı kapanış'} dolumu · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'AÇIK ('+c.nakit_seri+')':'kapalı'} · ${c.half_gain ? 'kâr satışı +%'+c.half_gain+'’de %'+c.half_sell : 'kâr satışı KAPALI'}`
         : dy ? `🔬 Deney-5 · ${c.n_factors} MAKRO faktör (8568'li aramanın kazananı, ${(c.macro_source||'').toUpperCase()}) · MALİYET YOK · DENEYSEL`
         : mk ? `🌐 Makro-5 · ${c.n_factors} MAKRO faktörlü rejim skoru (${(c.macro_source||'').toUpperCase()}) · MALİYET YOK`
         : `🧭 Rejim-5 · ${c.n_factors} faktörlü rejim skoru`)
@@ -817,7 +889,7 @@ function renderRejim(d){
     ['ROI', Fp(m.roi), cls(m.roi), 'Toplam getiri (bileşik).'],
     ['CAGR', Fp(m.cagr), cls(m.cagr), 'Yıllık bileşik getiri — çok yıllı kıyasın doğru ölçüsü.'],
     [benchLabel+' CAGR', Fp(m.bench_cagr), cls(m.bench_cagr), 'Aynı dönemde QQQ (piyasa) al-tut yıllık bileşik getirisi — kıyas.'],
-    ['Max DD', Fp(m.max_dd), 'neg', 'En büyük tepe→dip düşüş. TQQQ 3× kaldıraçlıdır.'],
+    ['Max DD', Fp(m.max_dd), 'neg', 'En büyük tepe→dip düşüş — her günün KAPANIŞINDAKİ portföy değeri üzerinden, açık pozisyonun gerçekleşmemiş zararı dahil. Bu yüzden tek tek işlem satırlarından derin olabilir: tepe de dip de bir işlemin ortasına düşebilir. Nerede olduğunu İşlemler tablosunda işaretledik. TQQQ 3× kaldıraçlıdır.'],
     ['CAGR/DD', F(m.cagr_dd), cls((m.cagr_dd||0)-(m.bench_cagr_dd||0)),
      'Risk-ayarlı: yıllık getiri ÷ en derin çukur. Kıyas: '+F(m.bench_cagr_dd)+' (QQQ al-tut).'],
     ['Sharpe', F(m.sharpe), cls((m.sharpe||0)-(m.bench_sharpe||0)),
@@ -907,11 +979,12 @@ function renderRejim(d){
       +`<td class="${r.spy_pct>=0?'pos':'neg'} muted">${r.spy_pct==null?'—':Fp(r.spy_pct)}</td>`
       +`<td class="${r.alpha_pct>=0?'pos':'neg'}"><b>${r.alpha_pct==null?'—':Fp(r.alpha_pct)}</b></td></tr>`).join('')+'</tbody>';
 
+  ddNot(d.metrics);
   const tr=d.trades||[]; $('bt-trade-n').textContent=tr.length;
   btTradesBT = tr; btPeriodBT = c.period || '2y';
   $('bt-trade-chart-card').style.display='none';
   $('bt-trades').innerHTML='<thead><tr><th>Sembol</th><th>Giriş t.</th><th>Çıkış t.</th><th>Giriş</th><th>Çıkış</th><th>P&L</th><th>%</th><th title="MFE — işlem AÇIKKEN görülen en iyi fiyatın giriş fiyatına göre farkı. Giriş ve çıkış GÜNLERİ dahil, gün içi yüksek/düşükten ölçülür.">Maks kâr</th><th title="MAE — işlem AÇIKKEN görülen en kötü fiyatın giriş fiyatına göre farkı. Pozisyonun ne kadar ters gittiğini gösterir; sonuç kârlı olsa bile derin olabilir.">Maks zarar</th><th title="Girişteki rejim skoru">Skor</th><th>Neden</th></tr></thead><tbody>'+
-    tr.map((t,i)=>`<tr onclick="showTrade(${i})" style="cursor:pointer;" title="${t.sector} · mum grafiğini aç"><td>${t.symbol} <span class="muted" style="font-size:11px;">${t.sector}</span></td><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${F(t.entry)}</td><td>${F(t.exit)}</td><td class="${t.pnl>=0?'pos':'neg'}">${F(t.pnl,0)}</td><td class="${t.pnl_pct>=0?'pos':'neg'}">${Fp(t.pnl_pct)}</td><td class="${(t.mfe_pct||0)>=0?'pos':'neg'}">${t.mfe_pct==null?'—':Fp(t.mfe_pct)}</td><td class="${(t.mae_pct||0)>=0?'pos':'neg'}">${t.mae_pct==null?'—':Fp(t.mae_pct)}</td><td class="muted">${t.score}</td><td><span class="pill ${t.pnl>=0?'g':'r'}">${t.outcome}</span></td></tr>`).join('')+'</tbody>';
+    tr.map((t,i)=>`<tr${ddSinif(t)} onclick="showTrade(${i})" style="cursor:pointer;" title="${t.sector} · mum grafiğini aç"><td>${t.symbol} <span class="muted" style="font-size:11px;">${t.sector}</span>${ddRozet(t)}</td><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${F(t.entry)}</td><td>${F(t.exit)}</td><td class="${t.pnl>=0?'pos':'neg'}">${F(t.pnl,0)}</td><td class="${t.pnl_pct>=0?'pos':'neg'}">${Fp(t.pnl_pct)}</td><td class="${(t.mfe_pct||0)>=0?'pos':'neg'}">${t.mfe_pct==null?'—':Fp(t.mfe_pct)}</td><td class="${(t.mae_pct||0)>=0?'pos':'neg'}">${t.mae_pct==null?'—':Fp(t.mae_pct)}</td><td class="muted">${t.score}</td><td><span class="pill ${t.pnl>=0?'g':'r'}">${t.outcome}</span></td></tr>`).join('')+'</tbody>';
   $('bt-results').scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 

@@ -77,7 +77,8 @@ RSI_EXIT = 45.0
 RSI_DIP = 40.0
 DIP_LOSS_STOP = 30.0
 RECOVERY_DAYS = 60
-HALF_GAIN = 100.0
+HALF_GAIN = 100.0     # kâr satışı eşiği (%); 0 = kapalı
+HALF_FRAC = 0.50      # eşiğe gelince pozisyonun ne kadarı satılır (1,0 = tamamı)
 EMA_LEN = 200
 WRSI_LEN = 14
 
@@ -408,7 +409,8 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
              nakit: pd.Series, start=None, end=None, capital=INITIAL_CAPITAL,
              ema_len=EMA_LEN, wrsi_len=WRSI_LEN, weekly_mode="developing",
              maliyet_bps=MALIYET_BPS, nakit_faiz=True, sinyal_kaydir=0,
-             dolum="acilis") -> dict:
+             dolum="acilis", half_gain=HALF_GAIN,
+             half_frac=HALF_FRAC) -> dict:
     """Belgedeki durum makinesi.
 
     ZAMANLAMA (belgenin 1. farkı): karar bar t'nin KAPANIŞINDA verilir, emir
@@ -502,14 +504,22 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
         if bekleyen and np.isfinite(o) and o > 0:
             for tur, frac, why in bekleyen:
                 if tur == "al":
-                    al(d, o, why)
-                    marks.append((d, why))
-                elif tur == "yarim":
-                    sat(d, o, 0.5, why)
-                    marks.append((d, "yarim"))
+                    al(d, o, why); marks.append((d, why))
+                    continue
+                # Aynı barda hem kâr satışı hem tam çıkış emri sıralanabilir.
+                # Kâr satışı oranı %100 ise pozisyon ilk emirde kapanır; kalan
+                # emir POZİSYONSUZ çalışıp patlardı.
+                if shares <= 0.0:
+                    continue
+                if tur == "yarim":
+                    sat(d, o, frac, why)
+                    if frac >= 1.0:
+                        marks.append((d, "sat"))
+                        pos, shares = None, 0.0
+                    else:
+                        marks.append((d, "yarim"))
                 else:                                  # tam çıkış
-                    sat(d, o, 1.0, why)
-                    marks.append((d, "sat"))
+                    sat(d, o, 1.0, why); marks.append((d, "sat"))
                     pos, shares = None, 0.0
             bekleyen = []
 
@@ -523,8 +533,11 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
             if above and pos["kind"] == "dip":
                 pos["rearmed"] = True
 
-            if (not pos["half"]) and p > pos["px"] * (1 + HALF_GAIN / 100.0):
-                bekleyen.append(("yarim", 0.5, f"+%{HALF_GAIN:.0f} yarım satış"))
+            if (half_gain > 0 and (not pos["half"])
+                    and p > pos["px"] * (1 + half_gain / 100.0)):
+                oran = min(float(half_frac), 1.0)
+                bekleyen.append(("yarim", oran,
+                                 f"+%{half_gain:.0f} kâr satışı (%{oran * 100:.0f})"))
                 pos["half"] = True                     # karar anında işaretlenir
 
             why = None
@@ -563,9 +576,20 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
             for tur, frac, why in bekleyen:
                 if tur == "al":
                     al(d, p, why); marks.append((d, why))
-                elif tur == "yarim":
-                    sat(d, p, 0.5, why); marks.append((d, "yarim"))
-                else:
+                    continue
+                # Aynı barda hem kâr satışı hem tam çıkış emri sıralanabilir.
+                # Kâr satışı oranı %100 ise pozisyon ilk emirde kapanır; kalan
+                # emir POZİSYONSUZ çalışıp patlardı.
+                if shares <= 0.0:
+                    continue
+                if tur == "yarim":
+                    sat(d, p, frac, why)
+                    if frac >= 1.0:
+                        marks.append((d, "sat"))
+                        pos, shares = None, 0.0
+                    else:
+                        marks.append((d, "yarim"))
+                else:                                  # tam çıkış
                     sat(d, p, 1.0, why); marks.append((d, "sat"))
                     pos, shares = None, 0.0
             bekleyen = []
@@ -714,6 +738,12 @@ def run_api(params: dict) -> dict:
     bps = float(p.get("maliyet_bps", MALIYET_BPS))
     if not (0 <= bps <= 100):
         raise ValueError("İşlem maliyeti 0-100 bps arası olmalı")
+    hg = float(p.get("half_gain", HALF_GAIN) or 0)
+    if hg and not (5 <= hg <= 1000):
+        raise ValueError("Kâr satışı eşiği %5-%1000 arası olmalı (0 = kapalı)")
+    hs = float(p.get("half_sell", HALF_FRAC * 100))
+    if not (1 <= hs <= 100):
+        raise ValueError("Satılacak oran %1-%100 arası olmalı")
     faiz = bool(p.get("nakit_faiz", True))
     cap = float(p.get("initial_capital", INITIAL_CAPITAL))
 
@@ -730,7 +760,8 @@ def run_api(params: dict) -> dict:
 
     r = backtest(qqq_df, tqqq_df, reg["score"], d["nakit"],
                  start=str(start_ts.date()), end=str(end_ts.date()), capital=cap,
-                 weekly_mode=wmode, maliyet_bps=bps, nakit_faiz=faiz, dolum=dolum)
+                 weekly_mode=wmode, maliyet_bps=bps, nakit_faiz=faiz, dolum=dolum,
+                 half_gain=hg, half_frac=hs / 100.0)
     cal = r["calendar"]
     allt = r["trades"] + ([r["acik"]] if r["acik"] else [])
     m = stats(r["equity"], r["trades"], r["acik"], r["exposure"], cap, r)
@@ -766,7 +797,7 @@ def run_api(params: dict) -> dict:
             "score_buy": SCORE_BUY, "score_exit": SCORE_EXIT,
             "score_dip": SCORE_DIP, "score_dip_exit": SCORE_DIP_EXIT,
             "rsi_buy": RSI_BUY, "rsi_exit": RSI_EXIT, "rsi_dip": RSI_DIP,
-            "half_gain": HALF_GAIN, "dip_loss_stop": DIP_LOSS_STOP,
+            "half_gain": hg, "half_sell": hs, "dip_loss_stop": DIP_LOSS_STOP,
             "recovery_days": RECOVERY_DAYS,
             "allow_dip": True, "dip_promote": False, "smooth": SMOOTH_DAYS,
             "weekly_mode": wmode, "zero_cost": (bps == 0),

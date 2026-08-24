@@ -191,6 +191,87 @@ def test_gelecegi_degistirmek_gecmisi_degistirmez():
     assert ta == tb, "geleceği değiştirmek geçmişteki işlem defterini değiştirdi"
 
 
+
+# ---------------------------------------------------- kâr satışı (eşik+oran)
+def _kar_kosusu(dolum="acilis", **kw):
+    """Kâr satışını kesin tetikleyen sentetik koşu."""
+    n = 700
+    q = seri([100 + i * 0.2 for i in range(n)])
+    t = seri([100 * (1.008 ** i) for i in range(n)])
+    sk = pd.Series(90.0, index=q.index)
+    return B.backtest(ohlc(q.values), ohlc(t.values), sk, None,
+                      maliyet_bps=0, nakit_faiz=False, dolum=dolum, **kw)
+
+
+def _kar_satislari(r):
+    return [x for x in r["trades"] if "kâr satışı" in x["neden"]]
+
+
+@pytest.mark.parametrize("dolum", ["acilis", "kapanis"])
+def test_kar_satisi_orani_iki_dolum_yolunda_da_gecerli(dolum):
+    """Oran HER İKİ dolum yolunda da uygulanmalı.
+
+    İki yol ayrı kod bloğu; biri güncellenip diğeri unutulursa yakalanır.
+    """
+    for oran in (0.25, 0.75):
+        ks = _kar_satislari(_kar_kosusu(dolum=dolum, half_frac=oran))
+        assert ks, f"{dolum}/{oran}: hiç kâr satışı olmadı"
+        assert all(abs(x["pay"] - oran) < 1e-9 for x in ks), [x["pay"] for x in ks]
+
+
+@pytest.mark.parametrize("dolum", ["acilis", "kapanis"])
+def test_kar_satisi_tamami_pozisyonu_kapatir(dolum):
+    r = _kar_kosusu(dolum=dolum, half_frac=1.0)
+    ks = _kar_satislari(r)
+    assert ks and all(x["pay"] == 1.0 for x in ks)
+    assert not any(k == "yarim" for _d, k in r["marks"])
+
+
+def test_kar_satisi_tam_cikisla_ayni_barda_catismaz():
+    """%100 kâr satışı + AYNI barda tam çıkış emri → çakışmamalı.
+
+    Emirler sırayla uygulanır; %100'lük kâr satışı pozisyonu kapatınca ikinci
+    emir POZİSYONSUZ çalışır. Koruma olmadan `pos["dt"]` üzerinden
+    TypeError: 'NoneType' object is not subscriptable veriyor — korumayı
+    kaldırıp bu senaryonun gerçekten çöktüğü DOĞRULANDI.
+
+    Kurgu: 74. barda giriş oluyor; 77. barda TQQQ 3 katına sıçrayıp +%100
+    eşiğini aşarken skor da çıkış eşiğinin altına düşüyor.
+    """
+    n, X = 400, 77
+    q = [100 + i * 0.3 for i in range(n)]
+    t = [100 + i * 0.3 for i in range(n)]
+    for j in range(X, n):
+        t[j] = t[X - 1] * 3.0
+    sk = pd.Series([90.0] * X + [10.0] * (n - X), index=seri(q).index)
+    r = B.backtest(ohlc(q), ohlc(t), sk, None, maliyet_bps=0,
+                   nakit_faiz=False, half_frac=1.0)
+    ks = _kar_satislari(r)
+    assert ks and all(x["pay"] == 1.0 for x in ks)
+    # pozisyon kapandıktan sonra çift satış olmamalı
+    assert len(r["trades"]) == len({(x["giris"], x["cikis"], x["neden"]) for x in r["trades"]})
+
+
+def test_kar_satisi_kapatilabilir():
+    assert _kar_satislari(_kar_kosusu(half_gain=0)) == []
+
+
+def test_kar_satisi_esigi_ayarlanabilir():
+    """Tek pozisyonda eşik SAYIYI değil ZAMANI değiştirir."""
+    dusuk = _kar_satislari(_kar_kosusu(half_gain=50))[0]
+    yuksek = _kar_satislari(_kar_kosusu(half_gain=200))[0]
+    assert dusuk["cikis"] < yuksek["cikis"]
+    assert dusuk["getiri_pct"] < yuksek["getiri_pct"]
+
+
+def test_kar_satisi_varsayilani_belgeninki():
+    """Varsayılan belgedeki ayar olmalı: +%100'de yarısı."""
+    assert B.HALF_GAIN == 100.0 and B.HALF_FRAC == 0.50
+    a = _kar_kosusu()
+    b = _kar_kosusu(half_gain=B.HALF_GAIN, half_frac=B.HALF_FRAC)
+    assert [x["kar"] for x in a["trades"]] == [x["kar"] for x in b["trades"]]
+
+
 def test_run_api_sozlesmesi():
     r = B.run_api({"period": "2y"})
     for k in ("config", "metrics", "equity", "monthly", "trades", "chart"):
@@ -202,6 +283,13 @@ def test_run_api_sozlesmesi():
 
 
 def test_run_api_gecersiz_girdi():
-    for kotu in ({"dolum": "saçma"}, {"maliyet_bps": 999}, {"weekly_mode": "x"}):
+    for kotu in ({"dolum": "saçma"}, {"maliyet_bps": 999}, {"weekly_mode": "x"},
+                 {"half_gain": 2000}, {"half_sell": 0}, {"half_sell": 101}):
         with pytest.raises(ValueError):
             B.run_api(kotu)
+
+
+def test_run_api_kar_satisi_secimi_configde():
+    r = B.run_api({"period": "2y", "half_gain": 75, "half_sell": 25})
+    assert r["config"]["half_gain"] == 75
+    assert r["config"]["half_sell"] == 25

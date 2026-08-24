@@ -20,6 +20,7 @@ mum grafiği aynı sayıyı göstersin.
 FMP anahtarı: env FMP_API_KEY · ~/.portfolio_keys.json (FMP_API_KEY).
 Çalıştırma:  PORT=8060 python3 server.py
 """
+import datetime
 import http.server
 import json
 import os
@@ -169,6 +170,62 @@ def _islem_uclari(trades):
     return trades
 
 
+def _cukur_isaretle(res):
+    """En derin çukurun (MaxDD) NEREDE yaşandığını işaretler.
+
+    MaxDD, öz sermaye eğrisinin GÜNLÜK piyasa değeri üzerinden ölçülür; açık
+    pozisyonun gerçekleşmemiş zararı da içindedir. Bu yüzden çukurun tepesi de
+    dibi de bir işlemin ORTASINA düşebilir ve tablo tek başına bakıldığında
+    tutarsız görünür — dip, satırda KÂRLI görünen bir işlemin içinde olabilir.
+    Tablo bunu kendi başına gösteremiyordu; bayraklar o boşluğu kapatır.
+
+    `metrics`e çukurun tarih/tutarları, her işleme `dd_tepe` / `dd_dip` /
+    `dd_ara` bayrakları eklenir. Eğri yoksa hiçbir şey eklenmez (alan yokluğu
+    arayüzde sessizce "işaret yok" demektir; yanlış işaretten iyidir).
+    """
+    eq = res.get("equity") or []
+    zirve_t = zirve_v = None
+    en_dip = 0.0
+    tepe_t = tepe_v = dip_t = dip_v = None
+    for nokta in eq:
+        try:
+            d = str(nokta["date"])
+            v = float(nokta["equity"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if zirve_v is None or v > zirve_v:
+            zirve_t, zirve_v = d, v
+        if zirve_v and zirve_v > 0:
+            dd = (v / zirve_v - 1) * 100
+            if dd < en_dip:
+                en_dip = dd
+                tepe_t, tepe_v, dip_t, dip_v = zirve_t, zirve_v, d, v
+    if dip_t is None:                       # hiç düşüş yok (ya da eğri boş)
+        return res
+
+    m = res.setdefault("metrics", {})
+    m["dd_peak"] = tepe_t
+    m["dd_peak_eq"] = round(tepe_v, 0)
+    m["dd_trough"] = dip_t
+    m["dd_trough_eq"] = round(dip_v, 0)
+    m["dd_span"] = round(en_dip, 1)
+    try:
+        m["dd_days"] = (datetime.date.fromisoformat(dip_t)
+                        - datetime.date.fromisoformat(tepe_t)).days
+    except ValueError:
+        m["dd_days"] = None
+
+    for t in res.get("trades") or []:
+        g, c = _uc_tarih(t.get("entry_date")), _uc_tarih(t.get("exit_date"))
+        t["dd_tepe"] = t["dd_dip"] = t["dd_ara"] = False
+        if not (g and c):
+            continue
+        t["dd_tepe"] = g <= tepe_t <= c     # zirve günü bu işlemin içinde
+        t["dd_dip"] = g <= dip_t <= c       # dip günü bu işlemin içinde
+        t["dd_ara"] = c >= tepe_t and g <= dip_t   # çukur penceresine değiyor
+    return res
+
+
 _load_keys()
 
 
@@ -230,6 +287,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import sarkac_lab
             res = sarkac_lab.run_api(params)
             res["trades"] = _islem_uclari(res.get("trades"))   # MFE/MAE
+            _cukur_isaretle(res)                               # MaxDD nerede
             res["ui_mtime"] = _html_mtime()          # bayat sekme tespiti
             self.send_json(200, res)
         except Exception as e:
@@ -254,6 +312,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import rejim_lab
             res = rejim_lab.run_api(params)
             res["trades"] = _islem_uclari(res.get("trades"))   # MFE/MAE
+            _cukur_isaretle(res)                               # MaxDD nerede
             res["ui_mtime"] = _html_mtime()          # bayat sekme tespiti
             self.send_json(200, res)
         except ValueError as e:
@@ -285,6 +344,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             params["macro_set"] = macro_set
             res = tqqq_rejim.run_api(params)
             res["trades"] = _islem_uclari(res.get("trades"))   # MFE/MAE
+            _cukur_isaretle(res)                               # MaxDD nerede
             res["ui_mtime"] = _html_mtime()
             self.send_json(200, res)
         except ValueError as e:
@@ -311,6 +371,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import belge_lab
             res = belge_lab.run_api(params)
             res["trades"] = _islem_uclari(res.get("trades"))   # MFE/MAE
+            _cukur_isaretle(res)                               # MaxDD nerede
             res["ui_mtime"] = _html_mtime()
             self.send_json(200, res)
         except ValueError as e:
@@ -337,6 +398,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import master_lab
             res = master_lab.run_api(params)
             res["trades"] = _islem_uclari(res.get("trades"))   # MFE/MAE
+            _cukur_isaretle(res)                               # MaxDD nerede
             res["ui_mtime"] = _html_mtime()
             self.send_json(200, res)
         except ValueError as e:

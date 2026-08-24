@@ -8,6 +8,8 @@ En değerli iki test:
   · `test_kural_sabitleri_ayrismasin` — eşikler Makro-5 ile aynı kalmalı;
     orada biri değişirse Usta-5 sessizce farklı bir yöntem olurdu.
 """
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -29,6 +31,11 @@ def cerceve(vals, bas="2020-01-01"):
 
 def duz_yukselen(n=600, bas=100.0, adim=0.4):
     return [bas + i * adim for i in range(n)]
+
+
+def _neden_norm(neden):
+    """Kâr satışı etiketini yöntemler arası kıyas için ortak biçime indirger."""
+    return re.sub(r"kâr satışı \(%\d+\)|yarım satış", "KÂR-SATIŞI", neden)
 
 
 # ------------------------------------------------------------------ testler
@@ -58,7 +65,13 @@ def test_referansla_birebir():
     assert a["exposure"] == b["exposure"]
     for x, y in zip(a["trades"], b["trades"]):
         assert x["giris"] == y["giris"] and x["cikis"] == y["cikis"]
-        assert x["neden"] == y["neden"]
+        # Satılan oran SAYI olarak birebir aynı olmalı — asıl güvence bu.
+        assert x["pay"] == y["pay"]
+        # Etiket metni bilerek ayrışır: Usta-5'te satılacak oran seçilebildiği
+        # için etiket oranı da yazar ("+%100 kâr satışı (%50)"), Makro-5'te ise
+        # sabittir ("+%100 yarım satış"). Davranış aynı; kıyas için metni ortak
+        # biçime indirgiyoruz.
+        assert _neden_norm(x["neden"]) == _neden_norm(y["neden"])
 
 
 def test_maliyet_getiriyi_dusurur():
@@ -132,6 +145,66 @@ def test_yarim_satis_pozisyon_basina_bir_kez():
     assert all(v == 1 for v in per_pos.values()), per_pos
 
 
+
+def _kar_kosusu(**kw):
+    """Kâr satışını kesin tetikleyen sentetik koşu (700 barda ~250×)."""
+    q = seri(duz_yukselen(700, 100, 0.2))
+    t = seri([100 * (1.008 ** i) for i in range(700)])
+    sk = pd.Series(90.0, index=q.index)
+    return M.backtest(cerceve(q.values), cerceve(t.values), sk, None,
+                      vol_hedef=0, maliyet_bps=0, nakit_faiz=False, **kw)
+
+
+def _kar_satislari(r):
+    return [x for x in r["trades"] if "kâr satışı" in x["neden"]]
+
+
+def test_kar_satisi_orani_ayarlanabilir():
+    """Seçilen oran gerçekten o oranda satmalı — %50'ye sabit değil."""
+    for oran in (0.25, 0.33, 0.75):
+        r = _kar_kosusu(half_frac=oran)
+        ks = _kar_satislari(r)
+        assert ks, f"oran {oran}: hiç kâr satışı olmadı"
+        assert all(abs(x["pay"] - oran) < 1e-9 for x in ks), [x["pay"] for x in ks]
+
+
+def test_kar_satisi_tamami_pozisyonu_kapatir():
+    """%100 satış pozisyonu KAPATIR; yarım-satış işareti bırakmaz.
+
+    Kapatmasaydı çıkış mantığı pozisyonsuz kalıp pos[...] üzerinden patlardı.
+    """
+    r = _kar_kosusu(half_frac=1.0)
+    ks = _kar_satislari(r)
+    assert ks
+    assert all(x["pay"] == 1.0 for x in ks), [x["pay"] for x in ks]
+    assert not any(k == "yarim" for _d, k in r["marks"])
+
+
+def test_kar_satisi_kapatilabilir():
+    assert _kar_satislari(_kar_kosusu(half_gain=0)) == []
+
+
+def test_kar_satisi_esigi_ayarlanabilir():
+    """Eşik düştükçe satış ERKEN ve DÜŞÜK fiyattan olmalı.
+
+    Sentetik koşuda tek pozisyon açık kalıyor; kâr satışı pozisyon başına BİR
+    KEZ olduğu için eşik satış SAYISINI değil ZAMANINI değiştirir.
+    """
+    dusuk = _kar_satislari(_kar_kosusu(half_gain=50))[0]
+    yuksek = _kar_satislari(_kar_kosusu(half_gain=200))[0]
+    assert dusuk["cikis"] < yuksek["cikis"], (dusuk["cikis"], yuksek["cikis"])
+    assert dusuk["cikis_fiyat"] < yuksek["cikis_fiyat"]
+    assert dusuk["getiri_pct"] < yuksek["getiri_pct"]
+
+
+def test_kar_satisi_varsayilani_degismedi():
+    """Varsayılan +%100 / %50 — sabit koda eşdeğer kalmalı (regresyon kilidi)."""
+    a = _kar_kosusu()
+    b = _kar_kosusu(half_gain=M.HALF_GAIN, half_frac=M.HALF_FRAC)
+    assert M.HALF_FRAC == 0.50 and M.HALF_GAIN == 100.0
+    assert [x["kar"] for x in a["trades"]] == [x["kar"] for x in b["trades"]]
+
+
 def test_esitlik_islem_tetiklemez():
     """skor tam eşikte, RSI tam eşikte → hiçbir şey olmamalı."""
     n = 400
@@ -188,6 +261,8 @@ def test_run_api_sozlesmesi():
     for k in ("config", "metrics", "equity", "monthly", "trades", "chart"):
         assert k in r
     assert r["config"]["method"] == "usta"
+    assert r["config"]["half_gain"] == M.HALF_GAIN
+    assert r["config"]["half_sell"] == M.HALF_FRAC * 100
     assert len(r["chart"]["factors"]) == 5
     import json
     json.dumps(r, allow_nan=False)      # katı JSON: Infinity/NaN olamaz
@@ -195,6 +270,13 @@ def test_run_api_sozlesmesi():
 
 def test_run_api_gecersiz_girdi():
     for kotu in ({"vol_hedef": 500}, {"maliyet_bps": 999},
-                 {"weekly_mode": "saçma"}, {"vol_bant": 5}):
+                 {"weekly_mode": "saçma"}, {"vol_bant": 5},
+                 {"half_gain": 2000}, {"half_sell": 0}, {"half_sell": 101}):
         with pytest.raises(ValueError):
             M.run_api(kotu)
+
+
+def test_run_api_kar_satisi_secimi_configde():
+    r = M.run_api({"period": "2y", "half_gain": 150, "half_sell": 33})
+    assert r["config"]["half_gain"] == 150
+    assert r["config"]["half_sell"] == 33

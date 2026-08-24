@@ -91,7 +91,8 @@ RSI_EXIT = 45.0
 RSI_DIP = 40.0
 DIP_LOSS_STOP = 30.0
 RECOVERY_DAYS = 60
-HALF_GAIN = 100.0
+HALF_GAIN = 100.0     # kâr satışı eşiği (%); 0 = kapalı
+HALF_FRAC = 0.50      # eşiğe gelince pozisyonun ne kadarı satılır (1,0 = tamamı)
 EMA_LEN = 200
 WRSI_LEN = 14
 
@@ -123,7 +124,8 @@ def backtest(qqq_df, tqqq_df, score, nakit, start=None, end=None,
              capital=INITIAL_CAPITAL, ema_len=EMA_LEN, wrsi_len=WRSI_LEN,
              weekly_mode="developing", vol_hedef=VOL_HEDEF, vol_bant=VOL_BANT,
              vol_win=VOL_WIN, maliyet_bps=MALIYET_BPS, nakit_faiz=True,
-             bilesik=True, sinyal_kaydir=0) -> dict:
+             bilesik=True, sinyal_kaydir=0,
+             half_gain=HALF_GAIN, half_frac=HALF_FRAC) -> dict:
     """Usta-5'in durum makinesi.
 
     ZAMANLAMA: karar barın KAPANIŞINDA verilir, dolum AYNI kapanıştan yapılır
@@ -218,29 +220,40 @@ def backtest(qqq_df, tqqq_df, score, nakit, start=None, end=None,
             if above and pos["kind"] == "dip":
                 pos["rearmed"] = True
 
-            if (not pos["half"]) and p > pos["px"] * (1 + HALF_GAIN / 100.0):
-                sat(d, p, 0.5, f"+%{HALF_GAIN:.0f} yarım satış")
+            # KÂR SATIŞI: eşiğe gelince pozisyonun bir kısmı (ya da tamamı).
+            # Pozisyon başına BİR KEZ. half_frac 1,0 ise pozisyon tamamen
+            # kapanır — o durumda aşağıdaki çıkış mantığı ARTIK POZİSYONSUZ
+            # kalır, bu yüzden shares>0 koşuluna alındı.
+            if (half_gain > 0 and (not pos["half"])
+                    and p > pos["px"] * (1 + half_gain / 100.0)):
+                oran = min(float(half_frac), 1.0)
+                sat(d, p, oran, f"+%{half_gain:.0f} kâr satışı (%{oran * 100:.0f})")
                 pos["half"] = True
-                marks.append((d, "yarim"))
+                if oran >= 1.0:
+                    marks.append((d, "sat"))
+                    pos, shares = None, 0.0
+                else:
+                    marks.append((d, "yarim"))
 
             why = None
-            held = at[d] - at[pos["dt"]]
-            if pos["kind"] == "normal":
-                if np.isfinite(s) and s < SCORE_EXIT:
-                    why = f"skor<%{SCORE_EXIT:.0f}"
-                elif below:
-                    why = f"QQQ<EMA{ema_len}"
-                elif np.isfinite(rr) and rr < RSI_EXIT:
-                    why = f"hRSI<{RSI_EXIT:.0f}"
-            else:
-                if np.isfinite(s) and s < SCORE_DIP_EXIT:
-                    why = f"skor<%{SCORE_DIP_EXIT:.0f}"
-                elif p < pos["px"] * (1 - DIP_LOSS_STOP / 100.0):
-                    why = f"zarar>%{DIP_LOSS_STOP:.0f}"
-                elif held >= RECOVERY_DAYS and p < pos["px"]:
-                    why = f"{RECOVERY_DAYS}g toparlanma yok"
-                elif pos["rearmed"] and below:
-                    why = f"QQQ<EMA{ema_len} (yeniden aktif)"
+            if shares > 0.0:
+                held = at[d] - at[pos["dt"]]
+                if pos["kind"] == "normal":
+                    if np.isfinite(s) and s < SCORE_EXIT:
+                        why = f"skor<%{SCORE_EXIT:.0f}"
+                    elif below:
+                        why = f"QQQ<EMA{ema_len}"
+                    elif np.isfinite(rr) and rr < RSI_EXIT:
+                        why = f"hRSI<{RSI_EXIT:.0f}"
+                else:
+                    if np.isfinite(s) and s < SCORE_DIP_EXIT:
+                        why = f"skor<%{SCORE_DIP_EXIT:.0f}"
+                    elif p < pos["px"] * (1 - DIP_LOSS_STOP / 100.0):
+                        why = f"zarar>%{DIP_LOSS_STOP:.0f}"
+                    elif held >= RECOVERY_DAYS and p < pos["px"]:
+                        why = f"{RECOVERY_DAYS}g toparlanma yok"
+                    elif pos["rearmed"] and below:
+                        why = f"QQQ<EMA{ema_len} (yeniden aktif)"
             if why:
                 sat(d, p, 1.0, why)
                 marks.append((d, "sat"))
@@ -397,6 +410,12 @@ def run_api(params: dict) -> dict:
     wmode = p.get("weekly_mode", "developing")
     if wmode not in ("developing", "closed"):
         raise ValueError("weekly_mode: 'developing' veya 'closed'")
+    hg = float(p.get("half_gain", HALF_GAIN) or 0)
+    if hg and not (5 <= hg <= 1000):
+        raise ValueError("Kâr satışı eşiği %5-%1000 arası olmalı (0 = kapalı)")
+    hs = float(p.get("half_sell", HALF_FRAC * 100))
+    if not (1 <= hs <= 100):
+        raise ValueError("Satılacak oran %1-%100 arası olmalı")
     faiz = bool(p.get("nakit_faiz", True))
     bilesik = bool(p.get("bilesik", True))
     cap = float(p.get("initial_capital", INITIAL_CAPITAL))
@@ -415,7 +434,8 @@ def run_api(params: dict) -> dict:
     r = backtest(qqq_df, tqqq_df, reg["score"], d["nakit"],
                  start=str(start_ts.date()), end=str(end_ts.date()), capital=cap,
                  weekly_mode=wmode, vol_hedef=vh, vol_bant=vb,
-                 maliyet_bps=bps, nakit_faiz=faiz, bilesik=bilesik)
+                 maliyet_bps=bps, nakit_faiz=faiz, bilesik=bilesik,
+                 half_gain=hg, half_frac=hs / 100.0)
     cal = r["calendar"]
     allt = r["trades"] + ([r["acik"]] if r["acik"] else [])
     m = stats(r["equity"], r["trades"], r["acik"], r["exposure"], cap, r)
@@ -447,7 +467,7 @@ def run_api(params: dict) -> dict:
             "score_buy": SCORE_BUY, "score_exit": SCORE_EXIT,
             "score_dip": SCORE_DIP, "score_dip_exit": SCORE_DIP_EXIT,
             "rsi_buy": RSI_BUY, "rsi_exit": RSI_EXIT, "rsi_dip": RSI_DIP,
-            "half_gain": HALF_GAIN, "dip_loss_stop": DIP_LOSS_STOP,
+            "half_gain": hg, "half_sell": hs, "dip_loss_stop": DIP_LOSS_STOP,
             "recovery_days": RECOVERY_DAYS, "allow_dip": True, "dip_promote": False,
             "smooth": 5, "weekly_mode": wmode, "zero_cost": (bps == 0),
             "vol_hedef": vh, "vol_bant": vb, "vol_dip_tam": False,
