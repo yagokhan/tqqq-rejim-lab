@@ -55,7 +55,13 @@ YONTEMLER = {
     "belge": {
         "ad": "BELGE-5 · günlük RSI", "emoji": "🧾",
         "alt": "belgedeki yöntem, haftalık RSI her günün kapanışıyla",
-        "kw": {"weekly_mode": "developing"},
+        # Ayarlar AÇIK yazılır: motorun varsayılanına güvenmek, varsayılan
+        # değişince takibi sessizce kaydırırdı.
+        "kw": {"weekly_mode": "developing",   # haftalık RSI her günün kapanışıyla
+               "dolum": "acilis",             # emir ERTESİ GÜN AÇILIŞTAN (belge)
+               "half_gain": 100.0,            # kâr satışı eşiği — belgenin orijinali
+               "half_frac": 0.50},            # yarısı satılır — belgenin orijinali
+        "motor": "belge",
         "defter": "~/.paper_belge5.json",
         "koruma": False,                       # oynaklık hedeflemesi YOK
     },
@@ -63,7 +69,9 @@ YONTEMLER = {
     "belgeresmi": {
         "ad": "BELGE-5 · belgeye sadık", "emoji": "📄",
         "alt": "dış belgenin birebir uygulaması (Cuma kapanışı RSI)",
-        "kw": {"weekly_mode": "closed"},
+        "kw": {"weekly_mode": "closed", "dolum": "acilis",
+               "half_gain": 100.0, "half_frac": 0.50},
+        "motor": "belge",
         "defter": "~/.paper_belge5_resmi.json",
         "koruma": False,
     },
@@ -71,6 +79,7 @@ YONTEMLER = {
         "ad": "USTA-5", "emoji": "🏆",
         "alt": "ölçümle seçilmiş bileşenlerin birleşimi",
         "kw": {},
+        "motor": "usta",
         "defter": "~/.paper_usta5.json",
         "koruma": True,
     },
@@ -83,7 +92,12 @@ def _y():
 
 
 def _motor():
-    return B if SECILI == "belge" else M
+    """Motor, yöntem tanımındaki `motor` alanından gelir.
+
+    Önce `B if SECILI == "belge" else M` yazıyordu; "belgeresmi" sessizce
+    master_lab'a düşüyor, yani BELGE-5 etiketiyle Usta-5 koşuyordu.
+    """
+    return {"belge": B, "usta": M}[_y()["motor"]]
 
 
 def DEFTER():
@@ -547,6 +561,70 @@ def guncelleme_mesaji(d, reg, r, m):
     return "\n".join(L)
 
 
+
+def canli_mesaji(d, reg, r, m):
+    """CANLIYA ALINDI duyurusu: kısa mantık + güncel defter.
+
+    Kasten kısa. Ayrıntılı gerekçe zaten --announce / --guncelleme
+    mesajlarında gitti; burada amaç 'yayında, her gün mesaj gelecek'.
+    """
+    y = _y()
+    acik = r["acik"]
+    tq, qc = d["tqqq"]["close"], d["qqq"]["close"]
+    px, qq = float(tq.iloc[-1]), float(qc.iloc[-1])
+    t0 = float(tq[tq.index >= pd.Timestamp(BASLANGIC)].iloc[0])
+    q0 = float(qc[qc.index >= pd.Timestamp(BASLANGIC)].iloc[0])
+    skor = float(r["score"].iloc[-1])
+    L = []
+    L.append("🚀 <b>CANLIDA: BELGE-5 — ikinci kâğıt takibi</b>")
+    L.append("")
+    L.append("Qulla-21'in yanına <b>ikinci bir yöntem</b> koyuyorum. Bu bir hisse "
+             "taraması değil: tek enstrümanda (<b>TQQQ</b>) piyasa rejimine göre "
+             "<b>tam pozisyon ↔ nakit</b> arasında geçiş yapar.")
+    L.append("")
+    L.append("📌 <b>MANTIK — kısaca</b>")
+    L.append("Beş piyasa faktörü (kredi · genişlik · dolar · reel faiz · likidite) "
+             "bir <b>rejim skoru</b> üretir.")
+    L.append("• <b>AL:</b> skor ≥%50 + QQQ 200 günlük ortalamanın üstünde + "
+             "haftalık RSI &gt;50")
+    L.append("• <b>DİP AL:</b> haftalık RSI &lt;40 ama skor hâlâ ayakta → korkuya alım")
+    L.append("• <b>SAT:</b> skor &lt;%30 · ya da QQQ ortalamanın altına düşer · "
+             "ya da haftalık RSI &lt;45")
+    L.append("• <b>+%100 kârda pozisyonun YARISI</b> satılır (pozisyon başına bir kez)")
+    L.append("")
+    L.append("Karar <b>kapanışta</b> verilir, emir <b>ertesi gün AÇILIŞTAN</b> "
+             "uygulanır. Nakitteyken 3 aylık bono faizi işler. Haftalık RSI "
+             "<b>her günün kapanışıyla</b> okunur.")
+    L.append("")
+    L.append("━━━━━━━━━━━━━━━")
+    L.append("📊 <b>KÂĞIT DEFTERİ — 1 Haziran 2026'dan bugüne</b>")
+    L.append(f"$10.000 → <b>${m['son']:,.0f}</b>  (<b>{_p(m['roi'])}%</b>)".replace(",", "."))
+    L.append(f"en derin çukur {_p(m['maxdd'])}%")
+    L.append(f"kıyas: TQQQ al-tut {_p(100 * (px / t0 - 1))}% · QQQ {_p(100 * (qq / q0 - 1))}%")
+    if acik:
+        L.append(f"Şu an <b>POZİSYONDA</b> — {_e(acik['giris'])} girişli, "
+                 f"TQQQ ${acik['giris_fiyat']:.2f}")
+    else:
+        L.append("Şu an <b>NAKİTTE</b>.")
+    L.append("")
+    L.append("<b>Dürüst olayım: açılış dönemi kötü.</b> Yöntem 2 Haziran'da girdi; "
+             f"o günden bugüne QQQ yalnız {_p(100 * (qq / q0 - 1))}% inerken "
+             f"3× kaldıraçlı TQQQ {_p(100 * (px / t0 - 1))}% etti — kaldıraç "
+             "düşüşü böyle büyütür. Hiçbir çıkış kuralı tetiklenmedi, çünkü rejim "
+             f"ayakta: skor %{skor:.0f}, QQQ 200 günlük ortalamanın üstünde. "
+             "Bu, yöntemin bozulması değil; kuralların aynen çalışması.")
+    L.append("")
+    L.append("⏰ Bundan sonra <b>her işlem günü</b>, ABD kapanışından sonra "
+             "<b>00:30</b>'da bildirim: pozisyon, portföy, sinyaller ve o gün "
+             "işlem olduysa gerekçesi.")
+    L.append("Bu, <b>22:45</b>'teki Qulla-21 taramasından <b>tamamen ayrı</b> bir "
+             "yöntemdir; ikisini karıştırma.")
+    L.append("")
+    L.append("<i>Geçmiş performans gelecek getiriyi garanti etmez. "
+             "Yatırım tavsiyesi değildir.</i>")
+    return "\n".join(L)
+
+
 def main():
     global SECILI
     ap = argparse.ArgumentParser(description="🏆 Usta-5 kâğıt takibi")
@@ -556,6 +634,7 @@ def main():
     ap.add_argument("--announce", action="store_true", help="tanıtım mesajı")
     ap.add_argument("--gecis", action="store_true", help="yöntem değişikliği duyurusu")
     ap.add_argument("--guncelleme", action="store_true", help="ayar değişikliği duyurusu")
+    ap.add_argument("--canli", action="store_true", help="canlıya alındı duyurusu")
     ap.add_argument("--karne", action="store_true", help="1/2/5/10 yıllık grafikli karne")
     ap.add_argument("--no-refresh", action="store_true", help="veriyi yeniden indirme")
     a = ap.parse_args()
@@ -580,7 +659,9 @@ def main():
             print(f"karne gönderildi (grafik + {len(metin)} karakter)")
         return
 
-    if a.guncelleme:
+    if a.canli:
+        metin = canli_mesaji(d, reg, r, m)
+    elif a.guncelleme:
         metin = guncelleme_mesaji(d, reg, r, m)
     elif a.gecis:
         metin = gecis_mesaji(d, reg, r, m)
