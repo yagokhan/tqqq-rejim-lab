@@ -226,6 +226,150 @@ def _cukur_isaretle(res):
     return res
 
 
+_KOTE_CACHE = {}
+
+
+def _canli_kote(sym, key, tazelik=60):
+    """FMP /stable/quote — anlık fiyat + ET zaman damgası. `tazelik` sn önbellek.
+
+    Önbellek olmadan her sayfa açılışı bir FMP isteği harcardı.
+    """
+    import time as _t
+    simdi = _t.time()
+    v = _KOTE_CACHE.get(sym)
+    if v and simdi - v[0] < tazelik:
+        return v[1]
+    try:
+        import urllib.request as _u, urllib.parse as _up
+        url = ("https://financialmodelingprep.com/stable/quote?"
+               + _up.urlencode({"symbol": sym, "apikey": key}))
+        req = _u.Request(url, headers={"User-Agent": "tqqq-rejim-lab/1.0"})
+        with _u.urlopen(req, timeout=12) as rr:
+            ham = json.loads(rr.read().decode("utf-8"))
+        if isinstance(ham, list) and ham and ham[0].get("price") is not None:
+            q = {"fiyat": float(ham[0]["price"]),
+                 "onceki_kapanis": ham[0].get("previousClose"),
+                 "zaman": int(ham[0].get("timestamp") or 0)}
+            _KOTE_CACHE[sym] = (simdi, q)
+            return q
+    except Exception as e:
+        print(f"[kote] {sym}: {e}", file=sys.stderr)
+    _KOTE_CACHE[sym] = (simdi, None)
+    return None
+
+
+def _piyasa_durumu():
+    """(ET tarih, ET saat metni, piyasa açık mı) — ABD borsa saatleri 09:30-16:00."""
+    from zoneinfo import ZoneInfo
+    et = datetime.datetime.now(ZoneInfo("America/New_York"))
+    acik = (et.weekday() < 5
+            and (9, 30) <= (et.hour, et.minute) < (16, 0))
+    return str(et.date()), et.strftime("%H:%M"), acik
+
+
+def _canli_kz(r, cal, d):
+    """Piyasa AÇIKKEN anlık K/Z; kapalıyken None (o zaman kapanış K/Z'si geçerli).
+
+    Taban seçimi: son bar BUGÜNSE o bar seans-içi kısmi olabilir, taban bir
+    önceki kapanıştır. Değilse taban son kapanıştır. Pozisyon (nakit+hisse)
+    her hâlde son bardan alınır — sabah dolan bir emir zaten oraya yansımıştır.
+    """
+    sd = r.get("son_durum")
+    if not sd:
+        return None
+    try:
+        key = _fmp_key_veri()
+        if not key:
+            return None
+        q = _canli_kote("TQQQ", key)
+        if not q:
+            return None
+        bugun_et, saat_et, acik = _piyasa_durumu()
+        if not acik:
+            return None                       # kapalıyken kapanış K/Z'si gösterilir
+        eq = r["equity"].dropna()
+        son_bar = str(cal[-1].date())
+        taban = float(eq.iloc[-2]) if (son_bar == bugun_et and len(eq) >= 2) else float(eq.iloc[-1])
+        taban_gun = str(eq.index[-2].date()) if (son_bar == bugun_et and len(eq) >= 2) else son_bar
+        varlik = sd["nakit"] + sd["hisse"] * q["fiyat"]
+        return {"fiyat": q["fiyat"], "saat_et": saat_et, "tarih_et": bugun_et,
+                "taban_gun": taban_gun, "taban": round(taban, 2),
+                "varlik": round(varlik, 2), "tutar": round(varlik - taban, 2),
+                "yuzde": round((varlik / taban - 1) * 100, 4) if taban else None}
+    except Exception as e:
+        print(f"[canli_kz] {e}", file=sys.stderr)
+        return None
+
+
+def _fmp_key_veri():
+    try:
+        import veri as s2
+        return s2._fmp_key()
+    except Exception:
+        return None
+
+
+
+    # ---- /api/history/<SYM>?range=2y  → işlem grafiği için günlük OHLCV ----
+    def handle_history(self):
+        parts = self.path.split("?", 1)
+        sym = urllib.parse.unquote(parts[0].split("/api/history/", 1)[1]).upper().strip()
+        q = urllib.parse.parse_qs(parts[1]) if len(parts) > 1 else {}
+        rng = (q.get("range", ["2y"])[0] or "2y")
+        frm = (q.get("from", [""])[0] or "").strip()   # ISO: işlemin gerçek penceresi (range'i ezer)
+        to = (q.get("to", [""])[0] or "").strip()
+        if not sym:
+            return self.send_json(400, {"error": "symbol gerekli"})
+        try:
+            import veri as s2      # bu deponun veri katmanı
+            key = s2._fmp_key()
+            if not key:
+                return self.send_json(502, {"error": "FMP_API_KEY yok"})
+            # from/to verilirse onu kullan (işlem tarihlerini garanti kapsar); yoksa period'tan türet
+            start = frm if frm else s2._period_to_start(rng, 10)
+            dl_end = to if to else None
+            df = s2._fmp_daily_one(sym, key, start, dl_end)  # motorla AYNI veri kaynağı (FMP /stable)
+            if df is None or df.empty:
+                return self.send_json(404, {"error": f"{sym} için veri yok"})
+            bars = [{"date": idx.strftime("%Y-%m-%d"),
+                     "open": float(o), "high": float(h), "low": float(lo),
+                     "close": float(c), "volume": float(v)}
+                    for idx, (o, h, lo, c, v) in zip(df.index, df[s2.OHLCV].itertuples(index=False))]
+            self.send_json(200, {"symbol": sym, "bars": bars})
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.send_json(502, {"error": str(e)})
+
+    # ---- yardımcılar ----
+    def send_json(self, code, data):
+        # JSON'da Infinity/-Infinity/NaN YOKTUR. Python bunları sessizce
+        # "Infinity"/"NaN" diye yazar (json modülü kendi okurken de kabul eder),
+        # ama tarayıcının JSON.parse'ı REDDEDER → sayfada "Unexpected token 'I'".
+        # Kaynak tipik olarak sıfıra bölme: zarar eden işlem yoksa
+        # profit_factor = kâr/0 = inf. Burada tek noktadan temizlenir ki hiçbir
+        # uç nokta bu tuzağa düşmesin; allow_nan=False de ikinci bir bekçidir.
+        r = json.dumps(_json_safe(data), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", len(r))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(r)
+
+    def send_html(self, code, html):
+        r = html.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", len(r))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(r)
+
+    def log_message(self, fmt, *args):
+        if args and "/api/" in str(args[0]):
+            super().log_message(fmt, *args)
+
 _load_keys()
 
 
@@ -244,6 +388,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path == "/" or self.path == "":
             self.path = "/backtest.html"
             return super().do_GET()
+        if self.path.startswith("/api/canli"):
+            return self.handle_canli()
+        if self.path.startswith("/api/paper"):
+            return self.handle_paper()
         if self.path.startswith("/api/history/"):
             return self.handle_history()
         return super().do_GET()
@@ -353,6 +501,170 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import traceback
             traceback.print_exc()
             self.send_json(502, {"error": str(e)})
+
+    # ---- /api/canli ----  Telegram'da CANLI takip edilen ayarın kendisi
+    def handle_canli(self):
+        """Canlı kâğıt takibinin ayarını pano kontrol değerleri olarak verir.
+
+        TEK KAYNAK: paper_takip'ten okunur, burada kopyalanmaz. Backtest'i
+        koşturmaz — anında döner. Pano bununla hem 'canlı ayarı yükle'
+        yapabilir hem de seçili ayarın canlıyla aynı olup olmadığını söyler.
+        """
+        try:
+            import paper_takip as P
+            import belge_lab as BL
+            kw = P._y()["kw"]
+            self.send_json(200, {
+                "yontem": P._y()["ad"], "emoji": P._y()["emoji"],
+                "baslangic": P.BASLANGIC, "sermaye": P.SERMAYE,
+                # pano kontrol id'si → seçilecek değer
+                "kontrol": {
+                    "blWmode": kw.get("weekly_mode", "developing"),
+                    "blDolum": kw.get("dolum", "acilis"),
+                    "blHalfGain": str(int(kw.get("half_gain", BL.HALF_GAIN))),
+                    "blHalfSell": str(int(kw.get("half_frac", BL.HALF_FRAC) * 100)),
+                    "blTpBekle": kw.get("tp_bekle", "kapali"),
+                    "blMaliyet": str(int(kw.get("maliyet_bps", BL.MALIYET_BPS))),
+                    "blFaiz": "1" if kw.get("nakit_faiz", True) else "0",
+                },
+                "ad": {
+                    "blWmode": "haftalık RSI okuması",
+                    "blDolum": "emir dolumu",
+                    "blHalfGain": "kâr satışı eşiği",
+                    "blHalfSell": "satılacak oran",
+                    "blTpBekle": "TP sonrası bekletme",
+                    "blMaliyet": "işlem maliyeti",
+                    "blFaiz": "nakit faizi",
+                },
+            })
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.send_json(502, {"error": str(e)})
+
+    # ---- /api/paper ----  🧾 Belge-5 kâğıt takibi (Telegram ile AYNI kaynak)
+    def handle_paper(self):
+        """Günlük Telegram mesajıyla AYNI hesabı JSON olarak verir.
+
+        Aynı motoru, aynı ayarları ve aynı BASLANGIC'ı kullanır (paper_takip'ten
+        okunur, burada kopyalanmaz) — pano ile bildirim farklı sayı gösteremez.
+        `?refresh=1` veriyi yeniden indirir; varsayılan önbellek.
+        """
+        try:
+            import math
+            import pandas as pd
+            import paper_takip as P
+            import belge_lab as BL
+
+            q = self.path.split("?", 1)[1] if "?" in self.path else ""
+            yenile = "refresh=1" in q
+
+            d, reg, r, m = P.kos(yenile=yenile)
+            cal = r["calendar"]
+            tq, qc = d["tqqq"]["close"], d["qqq"]["close"]
+            bas = pd.Timestamp(P.BASLANGIC)
+            t0 = float(tq[tq.index >= bas].iloc[0])
+            q0 = float(qc[qc.index >= bas].iloc[0])
+
+            def _f(x):
+                x = float(x)
+                return None if math.isnan(x) or math.isinf(x) else round(x, 4)
+
+            sk_s, rs_s = r["score"], r["wrsi"]
+            equity = [{"date": str(dt.date()), "equity": _f(v),
+                       "tqqq": _f(P.SERMAYE * float(tq.loc[dt]) / t0),
+                       "qqq": _f(P.SERMAYE * float(qc.loc[dt]) / q0),
+                       "skor": _f(sk_s.loc[dt]) if dt in sk_s.index else None,
+                       "wrsi": _f(rs_s.loc[dt]) if dt in rs_s.index else None}
+                      for dt, v in r["equity"].items()]
+
+            # Emir ertesi gün açılışta dolduğu için karar BİR ÖNCEKİ barda
+            # verilir; işlem satırındaki skor/RSI o barın değeri olmalı.
+            # Tam takvimden okunur — pencerenin ilk barında da geriye bakılabilsin.
+            tam_cal = d["qqq"].index.intersection(d["tqqq"].index)
+            tam_skor = reg["score"].reindex(tam_cal)
+            tam_rsi = r["wrsi"].reindex(tam_cal)
+
+            def _karar(gun):
+                """Girişin karar barındaki (skor, haftalık RSI)."""
+                try:
+                    i = tam_cal.get_loc(pd.Timestamp(gun))
+                except KeyError:
+                    return None, None
+                if i == 0:
+                    return None, None
+                k = tam_cal[i - 1]
+                return _f(tam_skor.loc[k]), _f(tam_rsi.loc[k])
+
+            allt = r["trades"] + ([r["acik"]] if r["acik"] else [])
+            trades = []
+            for t in allt:
+                sk, rs = _karar(t["giris"])
+                trades.append({"symbol": "TQQQ", "entry_date": t["giris"],
+                               "exit_date": t["cikis"], "entry": t["giris_fiyat"],
+                               "exit": t["cikis_fiyat"], "pnl": t["kar"],
+                               "pnl_pct": t["getiri_pct"], "outcome": t["neden"],
+                               "sector": ("🕳️ dip" if t["tur"] == "dip" else "📈 normal"),
+                               "partial": bool(t["pay"] < 1.0), "pay": t["pay"],
+                               "score": sk, "giris_skor": sk, "giris_rsi": rs})
+            trades = _islem_uclari(trades)          # MFE/MAE — backtest ile aynı
+
+            sonb = cal[-1]
+            fak = reg.reindex(cal).iloc[-1].to_dict()
+            faktorler = []
+            for k, f in BL.FAKTORLER.items():
+                v = fak.get(k)
+                faktorler.append({"kod": k, "ad": f.ad.split("·")[0].strip(),
+                                  "neden": BL.NEDEN.get(k, ""),
+                                  "durum": (None if v is None or (isinstance(v, float) and math.isnan(v))
+                                            else int(v))})
+
+            defter = {}
+            try:
+                with open(P.DEFTER(), encoding="utf-8") as fh:
+                    kayit = json.load(fh)
+                defter = {"guncelleme": kayit.get("guncelleme"),
+                          "son_bar": kayit.get("son_bar")}
+            except (OSError, ValueError):
+                pass                                # defter yoksa sorun değil
+
+            self.send_json(200, {
+                "yontem": {"ad": P._y()["ad"], "emoji": P._y()["emoji"],
+                           "alt": P._y()["alt"], "kw": P._y()["kw"]},
+                "baslangic": P.BASLANGIC, "sermaye": P.SERMAYE,
+                "son_bar": str(sonb.date()),
+                "metrics": {k: _f(v) for k, v in m.items()
+                            if isinstance(v, (int, float)) and not isinstance(v, bool)},
+                "acik": r["acik"], "trades": trades, "equity": equity,
+                "gunluk": P.gunluk_kz(r),          # son işlem gününün K/Z'si
+                "son_durum": r.get("son_durum"),   # ŞU ANKİ nakit/hisse dağılımı
+                "canli": _canli_kz(r, cal, d),     # piyasa açıksa canlı K/Z
+                "cikis": P.cikis_kriterleri(d, r), # çıkış kuralları + mesafeler
+                "bench": {"tqqq_roi": _f(100 * (float(tq.iloc[-1]) / t0 - 1)),
+                          "qqq_roi": _f(100 * (float(qc.iloc[-1]) / q0 - 1))},
+                "sinyal": {"skor": _f(r["score"].loc[sonb]),
+                           "wrsi": _f(r["wrsi"].loc[sonb]),
+                           "qqq": _f(qc.loc[sonb]), "ema": _f(r["ema"].loc[sonb]),
+                           "okuma": ("her günün kapanışı"
+                                     if P._y()["kw"].get("weekly_mode") == "developing"
+                                     else "Cuma kapanışı"),
+                           "faktorler": faktorler},
+                "esik": {"score_buy": BL.SCORE_BUY, "score_exit": BL.SCORE_EXIT,
+                         "score_dip": BL.SCORE_DIP, "score_dip_exit": BL.SCORE_DIP_EXIT,
+                         "rsi_buy": BL.RSI_BUY, "rsi_exit": BL.RSI_EXIT,
+                         "rsi_dip": BL.RSI_DIP, "dip_loss_stop": BL.DIP_LOSS_STOP,
+                         "recovery_days": BL.RECOVERY_DAYS,
+                         "half_gain": BL.HALF_GAIN, "half_frac": BL.HALF_FRAC,
+                         "ema_len": BL.EMA_LEN, "wrsi_len": BL.WRSI_LEN},
+                "defter": defter,
+                "ui_mtime": _html_mtime(),
+            })
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.send_json(502, {"error": str(e)})
+
+    # ---- /api/history/<SYM>?range=2y  → işlem grafiği için günlük OHLCV ----
 
     # ---- /api/belge ----  🧾 Belge-5: belgedeki yöntemin birebir uygulaması
     def handle_belge(self):

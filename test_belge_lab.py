@@ -293,3 +293,43 @@ def test_run_api_kar_satisi_secimi_configde():
     r = B.run_api({"period": "2y", "half_gain": 75, "half_sell": 25})
     assert r["config"]["half_gain"] == 75
     assert r["config"]["half_sell"] == 25
+
+
+def test_tp_bekle_varsayilan_kapali():
+    """Varsayılan kapalı: davranış değişmemeli (regresyon kilidi)."""
+    assert B.TP_BEKLE == "kapali"
+    a = _kar_kosusu(half_frac=1.0)
+    b = _kar_kosusu(half_frac=1.0, tp_bekle="kapali")
+    assert [x["kar"] for x in a["trades"]] == [x["kar"] for x in b["trades"]]
+
+
+def test_tp_bekle_yarim_satista_etkisiz():
+    """Oran %100'ün altındayken pozisyon kapanmıyor → kilit hiç kurulmaz."""
+    kapali = _kar_kosusu(half_frac=0.5, tp_bekle="kapali")
+    satis = _kar_kosusu(half_frac=0.5, tp_bekle="satis")
+    assert ([x["kar"] for x in kapali["trades"]]
+            == [x["kar"] for x in satis["trades"]])
+
+
+def test_tp_bekle_hemen_geri_girisi_engeller():
+    """Tam çıkışlı TP'den sonra şartlar bozulmadıkça yeniden girilmemeli.
+
+    Sentetik koşuda fiyat hep yükseliyor ve skor hep 90 — yani çıkış şartı
+    HİÇ tetiklenmiyor. Kilit açıkken TP'den sonra bir daha alım olmamalı;
+    kapalıyken ertesi bar geri girilir (ölçümde 10/10 ve 11/11 böyleydi).
+    """
+    kapali = _kar_kosusu(half_frac=1.0, tp_bekle="kapali")
+    satis = _kar_kosusu(half_frac=1.0, tp_bekle="satis")
+    say = lambda r: sum(1 for _d, k in r["marks"] if k in ("normal", "dip"))
+    assert say(kapali) > say(satis), (say(kapali), say(satis))
+    # kilit açıkken TP'den SONRA hiç alım kalmamalı
+    tp = [x["cikis"] for x in _kar_satislari(satis)]
+    assert tp
+    sonraki = [d for d, k in satis["marks"]
+               if k in ("normal", "dip") and str(d.date()) > tp[-1]]
+    assert sonraki == [], sonraki
+
+
+def test_tp_bekle_gecersiz_deger():
+    with pytest.raises(ValueError):
+        B.run_api({"tp_bekle": "saçma"})

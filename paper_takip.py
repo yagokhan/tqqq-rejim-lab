@@ -202,6 +202,103 @@ def _p(x, d=1):
     return ("+" if x >= 0 else "−") + f"{abs(x):.{d}f}"
 
 
+def cikis_kriterleri(d, r):
+    """Açık pozisyonun çıkış kuralları + bugünkü mesafeleri.
+
+    Kurallar belge_lab.backtest'teki çıkış bloğunun BİREBİR karşılığıdır;
+    eşikler modülden okunur ki ekran ile motor ayrışmasın. Dip ve normal
+    pozisyonun kuralları FARKLIDIR.
+
+    Not: kâr satışı (+%100) pozisyon başına BİR KEZ'dir. Kullanıldıysa kalan
+    pay için ikinci bir TP yoktur — çıkış yalnız bu kurallarla olur.
+    """
+    a = r["acik"]
+    if not a:
+        return None
+    cal = r["calendar"]
+    son = cal[-1]
+    at = {t: i for i, t in enumerate(cal)}
+    g = pd.Timestamp(a["giris"])
+    if g not in at:
+        return None
+    tutulan = at[son] - at[g]
+    giris = float(a["giris_fiyat"])
+    px = float(d["tqqq"]["close"].loc[son])
+    qq = float(d["qqq"]["close"].loc[son])
+    ema = float(r["ema"].loc[son])
+    skor = float(r["score"].loc[son])
+    rsi = float(r["wrsi"].loc[son])
+
+    def dus(hedef, simdi):
+        """Bugünkü seviyeden eşiğe inmek için gereken düşüş (%)."""
+        return None if not simdi else round(100 * (1 - hedef / simdi), 1)
+
+    K = []
+    if a["tur"] == "dip":
+        # dip pozisyonu: QQQ bir kez EMA200 üstüne çıktıysa 4. kural uyanır
+        qc, qe = d["qqq"]["close"], r["ema"]
+        rearmed = any(float(qc.loc[t]) > float(qe.loc[t])
+                      for t in cal[at[g]:]
+                      if pd.notna(qe.loc[t]) and pd.notna(qc.loc[t]))
+        K.append({"ad": f"rejim skoru < %{B.SCORE_DIP_EXIT:.0f}", "tur": "skor",
+                  "esik": B.SCORE_DIP_EXIT, "simdi": round(skor, 1), "aktif": True,
+                  "mesafe": None, "not_": f"{skor - B.SCORE_DIP_EXIT:.0f} puan düşmeli"})
+        stop = giris * (1 - B.DIP_LOSS_STOP / 100.0)
+        K.append({"ad": f"zarar > %{B.DIP_LOSS_STOP:.0f}", "tur": "tqqq",
+                  "esik": round(stop, 2), "simdi": round(px, 2), "aktif": True,
+                  "mesafe": dus(stop, px), "not_": "giriş fiyatının %30 altı"})
+        aktif3 = tutulan >= B.RECOVERY_DAYS
+        K.append({"ad": f"{B.RECOVERY_DAYS} bar toparlanma yok", "tur": "tqqq",
+                  "esik": round(giris, 2), "simdi": round(px, 2), "aktif": aktif3,
+                  "mesafe": dus(giris, px) if aktif3 else None,
+                  "not_": (f"{tutulan} bar tutuldu — AKTİF: giriş fiyatının altına "
+                          "kapanırsa çıkar") if aktif3
+                         else f"{tutulan}/{B.RECOVERY_DAYS} bar — henüz uyanmadı"})
+        K.append({"ad": f"QQQ < EMA{B.EMA_LEN}", "tur": "qqq",
+                  "esik": round(ema, 2), "simdi": round(qq, 2), "aktif": bool(rearmed),
+                  "mesafe": dus(ema, qq) if rearmed else None,
+                  "not_": ("QQQ ortalamanın üstüne çıktı, kural uyandı"
+                          if rearmed else "QQQ henüz ortalamanın üstüne çıkmadı — uyuyor")})
+    else:
+        K.append({"ad": f"rejim skoru < %{B.SCORE_EXIT:.0f}", "tur": "skor",
+                  "esik": B.SCORE_EXIT, "simdi": round(skor, 1), "aktif": True,
+                  "mesafe": None, "not_": f"{skor - B.SCORE_EXIT:.0f} puan düşmeli"})
+        K.append({"ad": f"QQQ < EMA{B.EMA_LEN}", "tur": "qqq",
+                  "esik": round(ema, 2), "simdi": round(qq, 2), "aktif": True,
+                  "mesafe": dus(ema, qq), "not_": ""})
+        K.append({"ad": f"haftalık RSI < {B.RSI_EXIT:.0f}", "tur": "rsi",
+                  "esik": B.RSI_EXIT, "simdi": round(rsi, 1), "aktif": True,
+                  "mesafe": None, "not_": f"{rsi - B.RSI_EXIT:.1f} puan düşmeli"})
+
+    fiyatli = [k for k in K if k["aktif"] and k["mesafe"] is not None]
+    en_yakin = min(fiyatli, key=lambda k: k["mesafe"]) if fiyatli else None
+    tp_kullanildi = any(t["pay"] < 1.0 and t["giris"] == a["giris"] for t in r["trades"])
+    return {"tur": a["tur"], "giris": a["giris"], "giris_fiyat": giris,
+            "tutulan_bar": tutulan, "kurallar": K,
+            "en_yakin": ({"ad": en_yakin["ad"], "mesafe": en_yakin["mesafe"]}
+                         if en_yakin else None),
+            "tp_kullanildi": tp_kullanildi,
+            "tp_esik": B.HALF_GAIN, "tp_oran": B.HALF_FRAC * 100}
+
+
+def gunluk_kz(r):
+    """Son işlem gününün kâr/zararı: son kapanış − bir önceki kapanış.
+
+    TEK KAYNAK: Telegram mesajı da pano da bunu kullanır, ayrışamazlar.
+    Tarih AÇIKÇA döner — son bar hafta sonuna denk gelirse "bugün" demek
+    yanlış olurdu (ör. Pazartesi bakıldığında son bar Cuma'dır).
+    """
+    eq = r["equity"].dropna()
+    if len(eq) < 2:
+        return None
+    son, onceki = float(eq.iloc[-1]), float(eq.iloc[-2])
+    return {"tarih": str(eq.index[-1].date()),
+            "onceki_tarih": str(eq.index[-2].date()),
+            "tutar": son - onceki,
+            "yuzde": ((son / onceki - 1) * 100) if onceki else None,
+            "son": son, "onceki": onceki}
+
+
 def gunluk_mesaj(d, reg, r, m):
     cal = r["calendar"]
     bugun = cal[-1]
@@ -231,15 +328,27 @@ def gunluk_mesaj(d, reg, r, m):
         L.append(f"📈 <b>POZİSYONDA</b> — {_e(acik['tur'])} alım")
         L.append(f"   giriş {_e(acik['giris'])} @ ${acik['giris_fiyat']:.2f} · {gun} gün")
         L.append(f"   TQQQ ${px:.2f} → <b>{_p(acik['getiri_pct'])}%</b> (fiyat)")
-        if y["koruma"]:
-            L.append(f"   pozisyon ağırlığı %{m['ort_pozisyon']:.0f} ort. — çukur koruması açık")
-        else:
-            L.append(f"   pozisyon ağırlığı %{m['ort_pozisyon']:.0f} — tam pozisyon (koruma yok)")
+        # ŞU ANKİ dağılım. Önce ort_pozisyon yazıyordu: o bir ORTALAMA'dır ve
+        # yarım satıştan sonra "şu an ne kadarım piyasada" sorusunu yanıtlamaz.
+        sd = r.get("son_durum")
+        if sd:
+            L.append(f"   şu an <b>%{sd['agirlik']*100:.0f} TQQQ</b> "
+                     f"(${sd['hisse_degeri']:,.0f}) · "
+                     f"%{(1-sd['agirlik'])*100:.0f} nakit (${sd['nakit']:,.0f})"
+                     .replace(",", "."))
+            if any(t["pay"] < 1.0 for t in r["trades"]):
+                L.append("   <i>yarısı +%100 kârda satıldı; kalan yarı taşınıyor</i>")
     else:
         L.append("💵 <b>NAKİTTE</b> — açık pozisyon yok")
 
     L.append("")
     L.append(f"💰 <b>PORTFÖY ${m['son']:,.0f}</b>".replace(",", "."))
+    g = gunluk_kz(r)
+    if g:
+        ok = "🟢" if g["tutar"] >= 0 else "🔴"
+        L.append(f"   {ok} <b>{_e(g['tarih'])} günü: "
+                 f"{_p(g['yuzde'], 2)}%  ({'+' if g['tutar'] >= 0 else '−'}"
+                 f"${abs(g['tutar']):,.0f})</b>".replace(",", "."))
     L.append(f"   {_bas_kisa()}'dan beri <b>{_p(m['roi'])}%</b> · "
              f"en derin çukur {_p(m['maxdd'])}%")
     t0 = float(tq[tq.index >= pd.Timestamp(BASLANGIC)].iloc[0])
@@ -256,6 +365,21 @@ def gunluk_mesaj(d, reg, r, m):
             L.append(f"   GİRİŞ ({_e(k)}): ${px:.2f}")
     else:
         L.append("😴 <b>BUGÜN İŞLEM YOK</b>")
+
+    ck = cikis_kriterleri(d, r)
+    if ck:
+        L.append("")
+        L.append(f"🚪 <b>ÇIKIŞ KRİTERLERİ</b> <i>({_e(ck['tur'])} pozisyonu)</i>")
+        if ck["en_yakin"]:
+            L.append(f"   en yakın: <b>{_e(ck['en_yakin']['ad'])}</b> → "
+                     f"<b>−%{ck['en_yakin']['mesafe']:.1f}</b> düşerse")
+        for k in ck["kurallar"]:
+            im = "💤 " if not k["aktif"] else ""
+            mes = (f" → −%{k['mesafe']:.1f}" if k["mesafe"] is not None else "")
+            L.append(f"   {im}{_e(k['ad'])}{mes}")
+        if ck["tp_kullanildi"]:
+            L.append(f"   <i>+%{ck['tp_esik']:.0f} kâr satışı kullanıldı — kalan pay için "
+                     f"İKİNCİ TP yok; çıkış yalnız yukarıdaki kurallarla.</i>")
 
     L.append("")
     L.append("🔎 <b>SİNYALLER</b>")
@@ -767,6 +891,47 @@ def duzeltme_mesaji(d, reg, r, m):
     return "\n".join(L)
 
 
+
+def komut_mesaji(d, reg, r, m):
+    """Bot komutları duyurusu — Belge-5 komutları eklendi."""
+    acik = r["acik"]
+    L = []
+    L.append("🤖 <b>BOT KOMUTLARI GÜNCELLENDİ</b>")
+    L.append("")
+    L.append("Bota yazıp <b>istediğin an</b> durum sorabiliyordun — ama komutlar "
+             "yalnız Qulla-21 içindi. Belge-5 için de ekledim.")
+    L.append("")
+    L.append("<b>👑 Qulla-21</b> <i>— çok hisseli momentum, mesaj 22:45</i>")
+    L.append("/portfolio — anlık K/Z + açık pozisyon detayı")
+    L.append("/lastscan — son 22:45 taraması")
+    L.append("")
+    L.append("<b>🧾 Belge-5</b> <i>— tek enstrüman (TQQQ), mesaj 00:30</i>")
+    L.append("/belge — <b>anlık durum</b>: pozisyon, portföy, sinyaller. "
+             "00:30 mesajının aynısı, ama beklemeden.")
+    L.append("/kriter — <b>kuralların tamamı</b> + açık pozisyonun o kurallara göre "
+             "denetimi (hangi şart hangi sayıyla sağlanmış).")
+    L.append("")
+    L.append("<b>Genel</b> — /abone · /iptal · /help")
+    L.append("")
+    L.append("Komutlar artık Telegram'ın <b>“/” menüsünde</b> de listeleniyor; "
+             "ezberlemene gerek yok.")
+    L.append("")
+    L.append("⚠️ <b>İki yöntem AYRI</b>: ayrı defter, ayrı kural, ayrı mesaj saati. "
+             "Komutları da bilerek ayırdım ki hangisine baktığın karışmasın.")
+    L.append("")
+    L.append("━━━━━━━━━━━━━━━")
+    L.append(f"🧾 <b>Belge-5 şu an:</b> $10.000 → <b>${m['son']:,.0f}</b> "
+             f"(<b>{_p(m['roi'])}%</b>)".replace(",", "."))
+    if acik:
+        L.append(f"{_e(acik['tur'])} alım {_e(acik['giris'])} girişli, "
+                 f"bugün {_p(acik['getiri_pct'])}% — /belge yazarsan ayrıntısı gelir.")
+    else:
+        L.append("Şu an nakitte — /belge yazarsan ayrıntısı gelir.")
+    L.append("")
+    L.append("<i>Yatırım tavsiyesi değildir.</i>")
+    return "\n".join(L)
+
+
 def main():
     global SECILI
     ap = argparse.ArgumentParser(description="🏆 Usta-5 kâğıt takibi")
@@ -778,6 +943,7 @@ def main():
     ap.add_argument("--guncelleme", action="store_true", help="ayar değişikliği duyurusu")
     ap.add_argument("--canli", action="store_true", help="canlıya alındı duyurusu")
     ap.add_argument("--kriter", action="store_true", help="kural listesi + giriş denetimi")
+    ap.add_argument("--komutlar", action="store_true", help="bot komutları duyurusu")
     ap.add_argument("--duzeltme", action="store_true", help="başlangıç tarihi düzeltmesi")
     ap.add_argument("--karne", action="store_true", help="1/2/5/10 yıllık grafikli karne")
     ap.add_argument("--no-refresh", action="store_true", help="veriyi yeniden indirme")
@@ -803,7 +969,9 @@ def main():
             print(f"karne gönderildi (grafik + {len(metin)} karakter)")
         return
 
-    if a.duzeltme:
+    if a.komutlar:
+        metin = komut_mesaji(d, reg, r, m)
+    elif a.duzeltme:
         metin = duzeltme_mesaji(d, reg, r, m)
     elif a.kriter:
         metin = kriter_mesaji(d, reg, r, m)

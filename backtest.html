@@ -7,6 +7,11 @@
 <!-- Chart.js YEREL: CDN'e bağımlı kalmasın. Bu pano LAN'dan (telefon/tablet)
      da açılıyor; cdn.jsdelivr.net erişilemezse hiçbir grafik çizilmiyordu. -->
 <script src="/vendor/chart.umd.min.js"></script>
+<!-- Zoom/pan: tekerlek + çift parmak (telefon). YEREL, CDN yok.
+     hammer.js ÖNCE gelmeli: zoom eklentisi pinch'i ondan alıyor
+     (UMD fabrikası globalden `Hammer` okuyor). Yoksa telefonda zoom ölü kalır. -->
+<script src="/vendor/hammer.min.js"></script>
+<script src="/vendor/chartjs-plugin-zoom.min.js"></script>
 <style>
 :root{
   --bg:#0b0f14; --card:#141b24; --elev:#1c2531; --border:#26303d; --border2:#33414f;
@@ -63,16 +68,71 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
     <div>
       <div class="kicker">Bağımsız · serve.py /api · FMP verisi</div>
       <h1>TQQQ Rejim Lab</h1>
+      <div class="mono muted" id="surum-damgasi" style="font-size:11px;margin-top:2px;"></div>
       <div class="muted" style="font-size:12px;">Sinyal <b>QQQ</b> üzerinden üretilir, işlem <b>TQQQ</b>'da yapılır · altı yöntem, ortak kıyas: QQQ al-tut · risk ölçütü CAGR/DD</div>
     </div>
     <div class="muted" style="font-size:12px;text-align:right;">
       
-      Portföy takipten ayrı.<br><a href="/portfolio-tracker.html" title="Portföy takip uygulamasına dön (ayrı sayfa/port).">← Portföy</a>
+      Qulla-21'den ayrı bir yöntem.<br><a id="qulla-link" href="#" title="Qulla-21 kâğıt-trade panosu — aynı makinede :8061. Bu pano ile ilgisi yok, ayrı defter ayrı yöntem.">Qulla-21 panosu ↗</a>
     </div>
   </div>
 
   <div class="tabs">
     <div class="tab active" id="tab-bt" onclick="showTab('bt')" title="Yöntem ve dönem seç, koştur; getiri, düşüş, işlem defteri ve sinyal grafiğini gör.">📊 Backtest</div>
+    <div class="tab" id="tab-paper" onclick="showTab('paper')" title="Canlı kâğıt takibi: Telegram'a her gün 00:30'da giden mesajla AYNI hesap. Açık pozisyon, portföy, sinyaller ve işlem defteri.">🧾 Kâğıt Takip</div>
+  </div>
+
+  <!-- ===================== KÂĞIT TAKİP ===================== -->
+  <div id="panel-paper" class="hide">
+    <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <div class="kicker">Canlı kâğıt takibi — Telegram'a giden günlük mesajla AYNI kaynak</div>
+        <div id="pp-baslik" style="font-weight:800;font-size:18px;margin-top:2px;">yükleniyor…</div>
+        <div class="mono muted" id="pp-alt" style="font-size:12px;"></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span class="mono muted" id="pp-guncelleme" style="font-size:11px;"></span>
+        <button class="btn" id="pp-yenile" onclick="loadPaper(true)" title="Fiyat verisini yeniden indirip hesabı tazele. Birkaç saniye sürer.">Yenile</button>
+      </div>
+    </div>
+
+    <div class="card"><div class="mcards" id="pp-metrics"></div></div>
+
+    <div class="card" id="pp-pozisyon" title="Şu an taşınan pozisyon. Kâğıt defteri, yöntemin backtestte yaptığı SON ALIMDAN başlar."></div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:10px;flex-wrap:wrap;">
+        <div class="kicker">Sermaye eğrisi — $10.000 ne oldu</div>
+        <label class="mono muted" style="font-size:11px;display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;" title="Yüzde değişimi doğru okumak için logaritmik eksen.">
+          <input type="checkbox" id="pp-log" onchange="renderPaperChart()"> log eksen</label>
+          <button class="btn" style="padding:3px 9px;font-size:11px;" title="Grafikte yakınlaştır: fare tekerleği ya da telefonda ÇİFT PARMAK; sürükleyerek kaydır. Bu düğme tam görünüme döndürür." onclick="zoomSifirla(ppChart)">⟲ zoom sıfırla</button>
+      </div>
+      <div style="height:320px;position:relative;"><canvas id="pp-chart"></canvas></div>
+    </div>
+
+    <div class="card" title="Kararı üreten iki sayının geçmişi. Kesikli çizgiler kuralların eşikleri: 50 giriş · 45 RSI çıkış · 40 dip · 30 skor çıkış.">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:10px;">
+        <div class="kicker">Rejim skoru ve haftalık RSI — eşiklerle</div>
+        <button class="btn" style="padding:3px 9px;font-size:11px;" title="Grafikte yakınlaştır: fare tekerleği ya da telefonda ÇİFT PARMAK; sürükleyerek kaydır. Bu düğme tam görünüme döndürür." onclick="zoomSifirla(ppSkorChart)">⟲ zoom sıfırla</button>
+      </div>
+      <div style="height:260px;position:relative;"><canvas id="pp-skor-chart"></canvas></div>
+    </div>
+
+    <div class="card" id="pp-cikis-kart" title="Açık pozisyon hangi kuralla kapanır ve o kural bugün ne kadar uzakta. Kurallar motordan okunur; dip ve normal pozisyonun kuralları farklıdır."><div class="kicker" style="margin-bottom:8px;">Çıkış kriterleri — açık pozisyon</div><div id="pp-cikis"></div></div>
+
+    <div class="card" title="Kuralların bugünkü değerleri. Eşikler motordan okunur; pano ile Telegram mesajı ayrışamaz."><div class="kicker" style="margin-bottom:8px;">Sinyaller</div><div id="pp-sinyal"></div></div>
+
+    <div class="card" title="Kâğıt defterindeki işlemler. Satıra tıkla → mum grafiği."><div class="kicker" style="margin-bottom:8px;">İşlem defteri (<span id="pp-trade-n">0</span>)</div><div class="scroll"><table id="pp-trades"></table></div></div>
+
+    <div id="pp-grafik-yuva"></div>
+
+    <div class="card muted" style="font-size:12px;">
+      Bu sayfa <b>kâğıt</b> takibidir; gerçek para değildir. Rakamlar her gün 00:30'da
+      Telegram'a giden mesajla aynı motordan gelir. Başlangıç, yöntemin backtestte
+      yaptığı <b>son alımın</b> karar günüdür — karşılığını çoktan vermiş bir dibin
+      üstünde oturur, o yüzden <b>sicil değil</b>, taşınan pozisyonun geçmişidir.
+      Yatırım tavsiyesi değildir.
+    </div>
   </div>
 
   <!-- ===================== BACKTEST ===================== -->
@@ -211,6 +271,12 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
             <option value="75">%75 — dörtte üçü · 0,99</option>
             <option value="100">%100 — tamamı, pozisyon kapanır · 0,98</option>
           </select></label>
+        <label class="fld" title="Kâr satışı pozisyonun TAMAMINI kapattığında (oran %100) hemen ertesi bar yeniden girilmesini engeller. ÖLÇÜLDÜ: tam çıkışlı TP'lerin HEPSİ tam 1 bar sonra geri giriliyordu (Belge-5 11/11 · Usta-5 10/10) — saf gidiş-dönüş. Oran %100'ün ALTINDAYSA bu ayar hiçbir şey yapmaz (pozisyon zaten kapanmıyor); ölçümde üç kip de birebir aynı çıkıyor. Yalnız NORMAL alımı bekletir, DİP alımı serbest kalır — panikte alım yöntemin en büyük tek katkısı. Usta-5 tam dönem (kâr satışı %100): kapalı 0,98 · satış 0,89 · alım 0,94. JITTER 0/5 — beş başlangıcın hiçbirinde kazanmıyor, aday değil. Fiyat tarafı fikri destekliyor (TP sonrası TQQQ +20 barda medyan −%5,2, 11 çıkışın yalnız 4'ü yukarı) ama ölçüm dayanmıyor."><span class="kicker">TP sonrası bekletme</span>
+          <select id="usTpBekle">
+            <option value="kapali" selected>Beklemez ⭐ — şart varsa hemen geri girer</option>
+            <option value="satis">Satış şartı fiilen tetiklenene kadar bekle (daha katı)</option>
+            <option value="alim">Şartlar sıfırlanıp tekrar ALIM'a dönene kadar bekle</option>
+          </select></label>
         <label class="fld" title="Her dolumda tek yön. 0 → 0,98 · 5 bps → 0,98 · 10 bps → 0,96 CAGR/DD; yöntem maliyete dayanıklı."><span class="kicker">İşlem maliyeti (bps)</span>
           <select id="usMaliyet">
             <option value="5" selected>5 bps ⭐ gerçekçi</option>
@@ -237,6 +303,15 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
         </div>
       </div>
       <div class="grid" id="belge-params" style="margin-top:12px;display:none;">
+        <div class="fld" id="bl-canli-kutu" style="flex:1 1 100%;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;"
+             title="Telegram'da her gün 00:30'da rapor edilen kâğıt takibinin AYNI ayarı. Değerler paper_takip'ten okunur, burada kopyalanmaz — pano ile canlı takip ayrışamaz.">
+          <div>
+            <span class="kicker">📡 Canlı takip profili</span>
+            <div id="bl-canli-durum" class="mono" style="font-size:12px;margin-top:3px;">yükleniyor…</div>
+          </div>
+          <button class="btn" id="bl-canli-btn" onclick="canliAyariYukle()" style="white-space:nowrap;"
+                  title="Tüm Belge-5 ayarlarını Telegram'daki canlı takiple aynı hale getir.">Canlı ayarı yükle</button>
+        </div>
         <label class="fld" title="Belge şöyle diyor: 'haftalık sinyal Cuma kapanışında oluşup Pazartesi açılışta uygulanıyor'. Bu, KAPANMIŞ haftalık bar demek — RSI hafta içinde sabit kalır, yalnız Cuma günü güncellenir. Diğer yöntemlerdeki 'her günün kapanışı' okumasıyla kıyaslamak için ikinci seçenek duruyor."><span class="kicker">Haftalık RSI okuması</span>
           <select id="blWmode">
             <option value="closed" selected>Kapanmış hafta — Cuma kapanışı (belge)</option>
@@ -263,6 +338,12 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
             <option value="50" selected>%50 ⭐ belge — yarısı · 0,85</option>
             <option value="75">%75 — dörtte üçü · 0,80</option>
             <option value="100">%100 — tamamı, pozisyon kapanır · 0,80</option>
+          </select></label>
+        <label class="fld" title="Kâr satışı pozisyonun TAMAMINI kapattığında (oran %100) hemen ertesi bar yeniden girilmesini engeller. ÖLÇÜLDÜ: tam çıkışlı TP'lerin HEPSİ tam 1 bar sonra geri giriliyordu (Belge-5 11/11 · Usta-5 10/10) — saf gidiş-dönüş. Oran %100'ün ALTINDAYSA bu ayar hiçbir şey yapmaz (pozisyon zaten kapanmıyor); ölçümde üç kip de birebir aynı çıkıyor. Yalnız NORMAL alımı bekletir, DİP alımı serbest kalır — panikte alım yöntemin en büyük tek katkısı. Belge-5 tam dönem (kâr satışı %100): kapalı 0,83 · satış 0,73 · alım 0,72. Pencerelerde satış kipi 4/5 kazanıyor (1y 3,76-2,49 · 2y 2,15-1,30 · 5y 1,87-1,24 · 10y 1,46-1,17) ama tam dönemde kaybediyor ve JITTER 3/5 — başlangıç oynayınca üstünlük dağılıyor, aday değil. Fiyat tarafı fikri destekliyor (TP sonrası TQQQ +20 barda medyan −%5,2, 11 çıkışın yalnız 4'ü yukarı) ama ölçüm dayanmıyor."><span class="kicker">TP sonrası bekletme</span>
+          <select id="blTpBekle">
+            <option value="kapali" selected>Beklemez ⭐ — şart varsa hemen geri girer</option>
+            <option value="satis">Satış şartı fiilen tetiklenene kadar bekle (daha katı)</option>
+            <option value="alim">Şartlar sıfırlanıp tekrar ALIM'a dönene kadar bekle</option>
           </select></label>
         <label class="fld" title="Belgede 5 bps. Her dolumda tek yön uygulanır (alışa da satışa da). 0 = maliyetsiz (Makro-5 konvansiyonu)."><span class="kicker">İşlem maliyeti (bps)</span>
           <select id="blMaliyet">
@@ -309,7 +390,10 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
       <div class="card" title="Strateji sermaye eğrisi (yeşil) vs SPY (mavi kesik), zaman içinde.">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <div class="kicker">Sermaye eğrisi</div>
-          <label class="chk" style="font-size:12px;cursor:pointer;" title="Logaritmik Y ekseni: eşit yüzde değişimleri eşit dikey mesafe gösterir → bileşik büyümeyi ve erken/küçük sermaye dönemlerini daha adil okutur."><input type="checkbox" id="eq-log" onchange="renderEqChart()"> Logaritmik</label>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <label class="chk" style="font-size:12px;cursor:pointer;" title="Logaritmik Y ekseni: eşit yüzde değişimleri eşit dikey mesafe gösterir → bileşik büyümeyi ve erken/küçük sermaye dönemlerini daha adil okutur."><input type="checkbox" id="eq-log" onchange="renderEqChart()"> Logaritmik</label>
+            <button class="btn" style="padding:3px 9px;font-size:11px;" title="Grafikte yakınlaştır: fare tekerleği ya da telefonda ÇİFT PARMAK; sürükleyerek kaydır. Bu düğme tam görünüme döndürür." onclick="zoomSifirla(eqChart)">⟲ zoom sıfırla</button>
+          </div>
         </div>
         <div style="position:relative;height:320px;width:100%;"><canvas id="eqchart"></canvas></div></div>
 
@@ -320,6 +404,7 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
           <label class="chk" style="font-size:12px;cursor:pointer;" title="İşlemin yapıldığı enstrümanı (TQQQ) sağ eksende üst üste çiz. Sinyal QQQ'dan gelir ama alım-satım TQQQ'da olur.">
             <input type="checkbox" id="sig-tqqq" onchange="renderSigCharts()"> TQQQ'yu da göster</label>
         </div>
+        <div style="display:flex;justify-content:flex-end;margin-bottom:4px;"><button class="btn" style="padding:3px 9px;font-size:11px;" title="Grafikte yakınlaştır: fare tekerleği ya da telefonda ÇİFT PARMAK; sürükleyerek kaydır. Bu düğme tam görünüme döndürür." onclick="zoomSifirla(sigPriceChart); zoomSifirla(sigRsiChart)">⟲ zoom sıfırla</button></div>
         <div style="position:relative;height:300px;width:100%;"><canvas id="sigprice"></canvas></div>
         <div style="position:relative;height:190px;width:100%;margin-top:10px;"><canvas id="sigrsi"></canvas></div>
         <div class="muted" style="font-size:12px;margin-top:8px;" id="sig-note"></div>
@@ -330,6 +415,7 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
       <div class="card" title="Yıl × ay getiri ısı tablosu; sağda yıllık toplam."><div class="kicker" style="margin-bottom:8px;">Aylık getiri (%)</div><div class="scroll"><table id="bt-monthly"></table></div></div>
       <div class="card" title="Kapanan tüm işlemler: giriş/çıkış tarihi ve fiyatı, P&L, % ve sonuç etiketi."><div class="kicker" style="margin-bottom:8px;">İşlemler (<span id="bt-trade-n">0</span>) <span class="muted" style="font-weight:400;font-size:11px;">— satıra tıkla → giriş/çıkış mum grafiği + o işlemde görülen maks kâr/zarar</span></div>
         <div id="bt-dd-note" class="mono muted" style="font-size:11px;margin:-2px 0 8px;"></div><div class="scroll"><table id="bt-trades"></table></div></div>
+      <div id="bt-grafik-yuva">
       <div class="card" id="bt-trade-chart-card" style="display:none;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:10px;flex-wrap:wrap;">
           <div class="kicker" id="bt-trade-chart-title">İşlem Grafiği</div>
@@ -342,6 +428,7 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
         <div style="height:340px;position:relative;"><canvas id="bt-trade-canvas"></canvas></div>
         <div class="mono muted" style="font-size:10px;margin-top:6px;">
           <span style="color:#27c281;">▲ ALIŞ</span> · <span style="color:#f5b14c;">◆ kısmi satış</span> · <span style="color:#f5b14c;">● AÇIK pozisyon</span> · <span style="color:#5aa2ff;">▼ TAM SATIŞ</span> · <span id="bt-candle-legend">yeşil/kırmızı mum = Heikin Ashi yön · hacim = gerçek gün</span></div>
+      </div>
       </div>
     </div>
   </div>
@@ -358,17 +445,252 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
 let eqChart=null, eqLabels=[], eqStrat=[], eqSpy=[], benchLabel='SPY';
 let SIG=null, sigPriceChart=null, sigRsiChart=null;
 const GRID='#1c2531', AXIS='#8a95ad';
+// ── Zoom/pan ──
+// Eklenti UMD; test harness'inde Chart bir taklit olduğu için KORUMALI kayıt.
+try{ if(window.Chart && Chart.register && window.ChartZoom) Chart.register(ChartZoom); }catch(e){}
+// x ekseninde zoom: tekerlek, çift parmak (pinch) ve sürükleyerek kaydırma.
+// Dikey ekseni serbest bırakmıyoruz — getiri ölçeği bozulmasın.
+const ZOOM = {
+  pan:  {enabled:true, mode:'x'},
+  zoom: {wheel:{enabled:true, speed:0.08}, pinch:{enabled:true}, mode:'x'},
+  limits:{x:{minRange:5}},
+};
+function zoomSifirla(c){ try{ c && c.resetZoom && c.resetZoom(); }catch(e){} }
 // ─────────────────────────────────────────────────────────────────────
 const $ = id => document.getElementById(id);
+// ═════════ Sekmeler ═════════
+// Önce Qulla'dan kalma `tab-qs`'e dokunuyordu; o öğe bu panoda yok, sekmeye
+// tıklamak TypeError veriyordu. Artık listeden gezer ve null'a dayanıklı.
+const SEKMELER = ['bt', 'paper'];
 function showTab(t){
-  $('tab-bt').classList.toggle('active', t==='bt');
-  $('tab-qs').classList.toggle('active', t==='qs');
-  $('panel-bt').classList.toggle('hide', t!=='bt');
+  for(const s of SEKMELER){
+    const tab = $('tab-'+s), pan = $('panel-'+s);
+    if(tab) tab.classList.toggle('active', s===t);
+    if(pan) pan.classList.toggle('hide', s!==t);
+  }
+  // Sekme değişince açık kalan grafik BAYAT olur (btTradesBT diğer sekmenin
+  // işlemleriyle dolar). Gizle; kullanıcı yeni sekmede satıra tıklayınca gelir.
+  const kart = $('bt-trade-chart-card');
+  if(kart) kart.style.display = 'none';
+  if(t === 'paper' && !PAPER_VERI) loadPaper(false);
 }
+
+// ═════════ 🧾 Kâğıt takip sayfası ═════════
+// Kaynak /api/paper — Telegram'a giden günlük mesajla AYNI motor, AYNI
+// başlangıç. Burada hiçbir sayı yeniden hesaplanmaz, yalnız gösterilir.
+let PAPER_VERI = null, ppChart = null;
+
+async function loadPaper(yenile){
+  const b = $('pp-yenile');
+  if(b){ b.disabled = true; b.textContent = yenile ? 'İndiriliyor…' : 'Yükleniyor…'; }
+  try{
+    const res = await fetch('/api/paper' + (yenile ? '?refresh=1' : ''));
+    const d = await res.json();
+    if(d.error) throw new Error(d.error);
+    PAPER_VERI = d;
+    renderPaper(d);
+  }catch(e){
+    showErr('kâğıt takip yüklenemedi: ' + e.message);
+  }finally{
+    if(b){ b.disabled = false; b.textContent = 'Yenile'; }
+  }
+}
+
+function renderPaper(d){
+  // Grafik de bu veriden çizilir; renderPaper(d) tek başına eksiksiz olmalı
+  // (aksi halde loadPaper dışından çağrıldığında eğri sessizce çizilmiyordu).
+  PAPER_VERI = d;
+  const m = d.metrics, y = d.yontem, k = y.kw, e = d.esik, a = d.acik;
+  $('pp-baslik').textContent = `${y.emoji} ${y.ad}`;
+  $('pp-alt').textContent =
+    `${d.baslangic} → ${d.son_bar} · $${F(d.sermaye,0)} başlangıç · `
+    + `haftalık RSI ${k.weekly_mode==='developing'?'her günün kapanışı':'Cuma kapanışı'} · `
+    + `emir ${k.dolum==='acilis'?'ertesi gün açılıştan':'aynı kapanıştan'} · `
+    + `+%${k.half_gain} kârda %${(k.half_frac*100).toFixed(0)}`;
+  $('pp-guncelleme').textContent = d.defter && d.defter.guncelleme
+    ? 'defter: ' + d.defter.guncelleme.slice(0,16).replace('T',' ') : '';
+
+  const cls = x => x>=0 ? 'pos' : 'neg';
+  // Piyasa AÇIKSA canlı K/Z, kapalıysa son kapanışın K/Z'si.
+  const g = d.gunluk, cl = d.canli;
+  // Yüzde tek başına "ne kadar para" sorusunu yanıtlamıyor; tutarı yanına koy.
+  const kzDeger = (yuzde, tutar) => Fp(yuzde, 2)
+    + ` <span style="font-size:13px;font-weight:700;opacity:.75;">`
+    + `${tutar >= 0 ? '+' : '−'}$${F(Math.abs(tutar), 0)}</span>`;
+  $('pp-metrics').innerHTML = [
+    ['Portföy', '$'+F(m.son,0), cls(m.roi), 'Kâğıt portföyün bugünkü değeri.'],
+    (cl
+      ? ['🔴 CANLI · ' + cl.saat_et + ' ET', kzDeger(cl.yuzde, cl.tutar), cls(cl.tutar),
+         `Piyasa AÇIK. TQQQ $${F(cl.fiyat)} anlık fiyatıyla portföy $${F(cl.varlik,0)}; `
+         + `taban ${cl.taban_gun} kapanışı $${F(cl.taban,0)} → `
+         + `${cl.tutar>=0?'+':'−'}$${F(Math.abs(cl.tutar),0)}. `
+         + `Fiyat en fazla 60 sn önbelleklidir. Kapanınca bu kart son kapanışın K/Z'sine döner.`]
+      : [(g ? g.tarih + ' K/Z' : 'Günlük K/Z'),
+         (g ? kzDeger(g.yuzde, g.tutar) : '—'), (g ? cls(g.tutar) : ''),
+         (g ? `Piyasa KAPALI — son işlem gününün kâr/zararı: ${g.onceki_tarih} kapanışı `
+            + `$${F(g.onceki,0)} → ${g.tarih} kapanışı $${F(g.son,0)} = `
+            + `${g.tutar>=0?'+':'−'}$${F(Math.abs(g.tutar),0)}. `
+            + `Telegram'daki günlük mesajla AYNI hesap.`
+            : 'Günlük kâr/zarar için en az iki işlem günü gerekir.')]),
+    ['Getiri', Fp(m.roi), cls(m.roi), 'Başlangıçtan bugüne toplam getiri.'],
+    ['En derin çukur', Fp(m.maxdd), 'neg', 'Günlük portföy değerinden tepe→dip düşüş; açık pozisyonun gerçekleşmemiş zararı dahil.'],
+    ['TQQQ al-tut', Fp(d.bench.tqqq_roi), cls(d.bench.tqqq_roi), 'Aynı tarihte TQQQ alıp tutsaydın.'],
+    ['QQQ al-tut', Fp(d.bench.qqq_roi), cls(d.bench.qqq_roi), 'Aynı tarihte QQQ alıp tutsaydın — piyasa kıyası.'],
+    ['TQQQ ağırlığı', (d.son_durum ? '%'+F(d.son_durum.agirlik*100,0) : '—'), '',
+     (d.son_durum
+       ? `ŞU ANKİ dağılım: $${F(d.son_durum.hisse_degeri,0)} TQQQ (${F(d.son_durum.hisse,1)} adet `
+         + `@ $${F(d.son_durum.fiyat)}) + $${F(d.son_durum.nakit,0)} nakit. `
+         + `+%100 kârda yarısı satıldıysa ağırlık düşer — bu kart onu gösterir.`
+       : 'Şu anki TQQQ ağırlığı.')],
+    ['Piyasada gün', (m.piyasada==null?'—':'%'+F(m.piyasada,0)), '',
+     'Pozisyonun AÇIK olduğu GÜN oranı — ağırlık DEĞİLDİR. Yarım satıştan sonra bile '
+     + 'pozisyon açık kaldığı için bu sayı yüksek kalır; şu anki ağırlık için soldaki karta bak.'],
+  ].map(([l,v,c,t])=>`<div class="mc" title="${t}"><div class="v ${c}">${v}</div><div class="l">${l}</div></div>`).join('');
+
+  // ── açık pozisyon ──
+  if(a){
+    const gun = Math.round((new Date(d.son_bar) - new Date(a.giris))/86400000);
+    $('pp-pozisyon').innerHTML =
+      `<div class="kicker" style="margin-bottom:8px;">📈 POZİSYONDA — ${a.tur==='dip'?'🕳️ dip alımı':'📈 normal alım'}</div>`
+      + `<div class="mono" style="font-size:13px;line-height:1.8;">`
+      + `giriş <b>${a.giris}</b> @ $${F(a.giris_fiyat)} · ${gun} gün<br>`
+      + `TQQQ $${F(a.cikis_fiyat)} → <b class="${cls(a.getiri_pct)}">${Fp(a.getiri_pct)}</b> (fiyat)<br>`
+      + (d.son_durum ? `şu an <b>%${F(d.son_durum.agirlik*100,0)} TQQQ</b> `
+          + `($${F(d.son_durum.hisse_degeri,0)}) · %${F((1-d.son_durum.agirlik)*100,0)} nakit `
+          + `($${F(d.son_durum.nakit,0)})<br>` : '')
+      + (d.trades.some(t => t.pay < 1)
+          ? `<span class="muted">yarısı +%${d.esik.half_gain} kârda satıldı; kalan yarı taşınıyor</span><br>` : '')
+      + `<span class="muted">çıkışı yok: kural tetiklenene kadar taşınır — stop ve hedef fiyat yoktur.</span></div>`;
+  } else {
+    $('pp-pozisyon').innerHTML = '<div class="kicker">💵 NAKİTTE — açık pozisyon yok</div>';
+  }
+
+  // ── çıkış kriterleri ──
+  // Kâr satışı pozisyon başına BİR KEZ; kullanıldıysa kalan pay yalnız bu
+  // kurallarla çıkar. Kullanıcı bunu sormak zorunda kalmasın diye açıkça yaz.
+  const ck = d.cikis;
+  if(!ck){
+    $('pp-cikis-kart').style.display = 'none';
+  } else {
+    $('pp-cikis-kart').style.display = '';
+    const satir = k => {
+      const mes = k.mesafe==null ? '<span class="muted">—</span>'
+        : `<b class="neg">−%${F(k.mesafe,1)}</b>`;
+      const im = k.aktif ? '' : '<span title="Bu kural henüz uyanmadı" class="muted">💤 </span>';
+      return `<tr title="${k.not_||''}"><td>${im}${k.ad}</td>`
+        + `<td class="mono">${k.tur==='skor'||k.tur==='rsi' ? k.esik : F(k.esik,2)}</td>`
+        + `<td class="mono">${k.tur==='skor'||k.tur==='rsi' ? k.simdi : F(k.simdi,2)}</td>`
+        + `<td style="text-align:right;">${mes}</td></tr>`;
+    };
+    $('pp-cikis').innerHTML =
+      `<div class="mono" style="font-size:12px;margin-bottom:6px;">`
+      + `<b>${ck.tur==='dip'?'🕳️ dip':'📈 normal'}</b> pozisyonu · ${ck.giris} @ $${F(ck.giris_fiyat)} · `
+      + `${ck.tutulan_bar} bar</div>`
+      + (ck.en_yakin ? `<div style="margin-bottom:8px;font-size:13px;">en yakın tetik: `
+          + `<b>${ck.en_yakin.ad}</b> — <b class="neg">−%${F(ck.en_yakin.mesafe,1)}</b> düşerse</div>` : '')
+      + '<table style="font-size:12px;"><thead><tr><th>kural</th><th>eşik</th><th>bugün</th>'
+      + '<th style="text-align:right;">mesafe</th></tr></thead><tbody>'
+      + ck.kurallar.map(satir).join('') + '</tbody></table>'
+      + (ck.tp_kullanildi
+          ? `<div class="muted" style="font-size:12px;margin-top:8px;">+%${ck.tp_esik} kâr satışı `
+            + `<b>kullanıldı</b> (pozisyon başına bir kez) — kalan pay için <b>ikinci TP yok</b>; `
+            + `çıkış yalnız yukarıdaki kurallarla olur.</div>`
+          : `<div class="muted" style="font-size:12px;margin-top:8px;">+%${ck.tp_esik} kâra ulaşırsa `
+            + `pozisyonun %${ck.tp_oran}'i satılır (bir kez).</div>`)
+      + `<div class="muted" style="font-size:11px;margin-top:6px;">Kurallar <b>kapanışta</b> `
+      + `değerlendirilir, emir <b>ertesi gün açılıştan</b> dolar — gün içi stop yoktur.</div>`;
+  }
+
+  // ── sinyaller ──
+  const s = d.sinyal;
+  const ust = s.qqq > s.ema;
+  const fak = s.faktorler.map(f =>
+    `<span title="${f.neden}">${f.durum===1?'🟢':(f.durum===0?'🔴':'⚪')} ${f.ad}</span>`).join(' · ');
+  $('pp-sinyal').innerHTML = `<div class="mono" style="font-size:13px;line-height:1.9;">`
+    + `rejim skoru <b>%${F(s.skor,0)}</b> <span class="muted">— giriş ≥%${e.score_buy} · çıkış &lt;%${e.score_exit} · dip alımı skor ≥%${e.score_dip}</span><br>`
+    + `haftalık RSI(${e.wrsi_len}) <b>${F(s.wrsi,1)}</b> <span class="muted">(${s.okuma}) — giriş &gt;${e.rsi_buy} · çıkış &lt;${e.rsi_exit} · dip &lt;${e.rsi_dip}</span><br>`
+    + `QQQ <b>${F(s.qqq)}</b> · EMA${e.ema_len} ${F(s.ema)} → <b class="${ust?'pos':'neg'}">${ust?'üstünde ✅':'ALTINDA ⚠️'}</b><br>`
+    + `<span style="font-size:12px;">${fak}</span></div>`;
+
+  // ── işlem defteri ──
+  const tr = d.trades || [];
+  $('pp-trade-n').textContent = tr.length;
+  btTradesBT = tr; btPeriodBT = '1y';
+  $('pp-trades').innerHTML = '<thead><tr><th>Giriş t.</th><th>Çıkış t.</th><th>Tür</th><th>Pay</th>'
+    + '<th title="Girişin KARAR barındaki rejim skoru. Emir ertesi gün açılışta dolduğu için karar bir önceki kapanışta verilir.">Giriş skoru</th>'
+    + '<th title="Girişin KARAR barındaki haftalık RSI değeri. Dip alımı için &lt;40, normal alım için &gt;50 olmalı.">Giriş RSI</th>'
+    + '<th>Giriş</th><th>Çıkış</th><th>P&L</th><th>%</th>'
+    + '<th title="MFE — işlem AÇIKKEN görülen en iyi fiyatın giriş fiyatına göre farkı.">Maks kâr</th>'
+    + '<th title="MAE — işlem AÇIKKEN görülen en kötü fiyatın giriş fiyatına göre farkı.">Maks zarar</th>'
+    + '<th>Neden</th></tr></thead><tbody>'
+    + tr.map((t,i)=>`<tr onclick="showTrade(${i})" style="cursor:pointer;" title="Mum grafiğini aç">`
+      + `<td>${t.entry_date}</td><td>${t.exit_date}</td><td>${t.sector}</td>`
+      + `<td class="muted">%${(t.pay*100).toFixed(0)}</td>`
+      + `<td class="mono">${t.giris_skor==null?'—':'%'+F(t.giris_skor,0)}</td>`
+      + `<td class="mono">${t.giris_rsi==null?'—':F(t.giris_rsi,1)}</td>`
+      + `<td>${F(t.entry)}</td><td>${F(t.exit)}</td>`
+      + `<td class="${t.pnl>=0?'pos':'neg'}">${F(t.pnl,0)}</td>`
+      + `<td class="${t.pnl_pct>=0?'pos':'neg'}">${Fp(t.pnl_pct)}</td>`
+      + `<td class="${(t.mfe_pct||0)>=0?'pos':'neg'}">${t.mfe_pct==null?'—':Fp(t.mfe_pct)}</td>`
+      + `<td class="${(t.mae_pct||0)>=0?'pos':'neg'}">${t.mae_pct==null?'—':Fp(t.mae_pct)}</td>`
+      + `<td><span class="pill ${t.pnl>=0?'g':'r'}">${t.outcome}</span></td></tr>`).join('')
+    + '</tbody>';
+
+  try{ renderPaperChart(); }catch(err){ showErr('kâğıt eğrisi çizilemedi: '+err.message); }
+  try{ renderPaperSkor(); }catch(err){ showErr('skor grafiği çizilemedi: '+err.message); }
+}
+
+// Kararı üreten iki sayı, eşikleriyle birlikte. Skor ve RSI aynı 0-100
+// ölçeğinde olduğu için tek eksen yeter.
+let ppSkorChart = null;
+function renderPaperSkor(){
+  const d = PAPER_VERI; if(!d) return;
+  const e = d.esik, n = d.equity.length;
+  if(ppSkorChart) ppSkorChart.destroy();
+  ppSkorChart = new Chart($('pp-skor-chart'), {type:'line', data:{
+    labels: d.equity.map(x=>x.date),
+    datasets:[
+      {label:'Rejim skoru', data:d.equity.map(x=>x.skor), borderColor:'#27c281', borderWidth:1.8, pointRadius:0, tension:.1, spanGaps:true},
+      {label:`Haftalık RSI(${e.wrsi_len})`, data:d.equity.map(x=>x.wrsi), borderColor:'#5aa2ff', borderWidth:1.8, pointRadius:0, tension:.1, spanGaps:true},
+      constDS(`giriş ${e.rsi_buy}`, e.rsi_buy, n, '#5c6b83'),
+      constDS(`RSI çıkış ${e.rsi_exit}`, e.rsi_exit, n, '#f5b14c'),
+      constDS(`dip ${e.rsi_dip}`, e.rsi_dip, n, '#a78bfa'),
+      constDS(`skor çıkış %${e.score_exit}`, e.score_exit, n, '#ff5d6c')]},
+    options:{responsive:true, maintainAspectRatio:false, interaction:{intersect:false, mode:'index'},
+      plugins:{zoom: ZOOM, legend:{labels:{color:AXIS, boxWidth:12, font:{size:10}}}},
+      scales:{x:{ticks:{color:AXIS,maxTicksLimit:8,maxRotation:0,autoSkip:true},grid:{color:GRID}},
+              y:{min:0, max:100, ticks:{color:AXIS, stepSize:20}, grid:{color:GRID}}}}});
+}
+
+function renderPaperChart(){
+  const d = PAPER_VERI; if(!d) return;
+  const logEl = $('pp-log'), log = logEl && logEl.checked;
+  if(ppChart) ppChart.destroy();
+  const yfmt = v => '$'+(v>=1000 ? (v/1000).toFixed(0)+'k' : v.toFixed(0));
+  ppChart = new Chart($('pp-chart'), {type:'line', data:{
+    labels: d.equity.map(x=>x.date),
+    datasets:[
+      {label:'Belge-5 (kâğıt)', data:d.equity.map(x=>x.equity), borderColor:'#27c281', borderWidth:1.8, pointRadius:0, tension:.1, spanGaps:true},
+      {label:'TQQQ al-tut', data:d.equity.map(x=>x.tqqq), borderColor:'#f5b14c', borderWidth:1.2, pointRadius:0, tension:.1, borderDash:[4,3], spanGaps:true},
+      {label:'QQQ al-tut', data:d.equity.map(x=>x.qqq), borderColor:'#5aa2ff', borderWidth:1.2, pointRadius:0, tension:.1, borderDash:[2,3], spanGaps:true}]},
+    options:{responsive:true, maintainAspectRatio:false, interaction:{intersect:false, mode:'index'},
+      plugins:{zoom: ZOOM, legend:{labels:{color:'#8a95ad'}},
+        tooltip:{callbacks:{label:c=>c.dataset.label+': $'+Math.round(c.parsed.y).toLocaleString('tr-TR')}}},
+      scales:{x:{ticks:{color:AXIS,maxTicksLimit:8,maxRotation:0,autoSkip:true},grid:{color:GRID}},
+              y:{type: log?'logarithmic':'linear', ticks:{color:AXIS, callback:yfmt}, grid:{color:GRID}}}}});
+}
+
+// Qulla panosu aynı makinede :8061 — LAN ya da Tailscale, hangi adresten
+// açıldıysa oradan kurulur.
+(function(){
+  const a = $('qulla-link');
+  if(a) a.href = location.protocol + '//' + location.hostname + ':8061/';
+})();
 // script body sonunda çalışıyorsa DOMContentLoaded ÇOKTAN geçmiş olabilir → doğrudan çağır
 if(document.readyState === 'loading'){
   document.addEventListener('DOMContentLoaded', ()=>{ try{ onMethodChange(); }catch(e){} });
 } else { try{ onMethodChange(); }catch(e){} }
+try{ surumDamgasi(); }catch(e){}
 
 // ═════════ Yöntem seçimi ═════════
 // Altı yöntem de tek enstrümanlıdır: sinyal QQQ, işlem TQQQ.
@@ -490,6 +812,7 @@ function buildUstaPayload(){
               bilesik:     ($('usBilesik') ? $('usBilesik').value === '1' : true),
               half_gain:   ($('usHalfGain') ? parseFloat($('usHalfGain').value) : 100),
               half_sell:   ($('usHalfSell') ? parseFloat($('usHalfSell').value) : 50),
+              tp_bekle:    ($('usTpBekle') ? $('usTpBekle').value : 'kapali'),
               weekly_mode: 'developing',   // ölçümle seçildi, sabit
               period: $('period').value };
   const sd=$('start').value, ed=$('end').value;
@@ -498,10 +821,76 @@ function buildUstaPayload(){
 }
 
 // 🧾 Belge-5: eşikler ve faktörler kilitli; yalnız belgenin motor ayarları seçilebilir.
+// ═════════ 📡 Canlı takip profili ═════════
+// Kaynak /api/canli — paper_takip'in kendisi. Amaç: "şu an hangi kriterlerle
+// bakıyorum" karışıklığını bitirmek. Rozet her değişiklikte güncellenir.
+let CANLI = null;
+
+async function canliAyariGetir(){
+  try{
+    const res = await fetch('/api/canli');
+    const d = await res.json();
+    if(d.error) throw new Error(d.error);
+    CANLI = d;
+    canliRozet();
+  }catch(e){
+    const el = $('bl-canli-durum');
+    if(el) el.innerHTML = '<span class="muted">canlı ayar okunamadı: '
+      + String(e.message).replace(/</g,'&lt;') + '</span>';
+  }
+}
+
+function canliFarklar(){
+  if(!CANLI) return null;
+  const f = [];
+  for(const [id, deger] of Object.entries(CANLI.kontrol)){
+    const el = $(id);
+    if(!el) continue;
+    if(String(el.value) !== String(deger)){
+      const secili = el.options ? el.options[el.selectedIndex].textContent : el.value;
+      f.push({ad: CANLI.ad[id] || id, simdi: secili.split('·')[0].trim()});
+    }
+  }
+  return f;
+}
+
+function canliRozet(){
+  const el = $('bl-canli-durum'); if(!el) return;
+  const f = canliFarklar();
+  if(f === null){ el.textContent = 'yükleniyor…'; return; }
+  if(f.length === 0){
+    el.innerHTML = `<b style="color:var(--green);">✅ Bu ayar Telegram'daki canlı takiple AYNI</b>`
+      + ` <span class="muted">— ${CANLI.emoji} ${CANLI.yontem}, kâğıt defteri ${CANLI.baslangic}'dan</span>`;
+  } else {
+    el.innerHTML = `<b style="color:var(--amber);">⚠️ Canlıdan FARKLI (${f.length})</b> <span class="muted">— `
+      + f.map(x => `${x.ad}: ${x.simdi}`).join(' · ').replace(/</g,'&lt;') + '</span>';
+  }
+}
+
+function canliAyariYukle(){
+  if(!CANLI) return;
+  for(const [id, deger] of Object.entries(CANLI.kontrol)){
+    const el = $(id); if(el) el.value = String(deger);
+  }
+  canliRozet();
+}
+
+// Belge panelindeki her değişiklik rozeti tazelesin.
+(function(){
+  const kur = () => {
+    const pan = $('belge-params'); if(!pan || !pan.querySelectorAll) return;
+    for(const el of pan.querySelectorAll('select')) el.addEventListener('change', canliRozet);
+    canliAyariGetir();
+  };
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', kur);
+  else kur();
+})();
+
 function buildBelgePayload(){
   const p = { weekly_mode: ($('blWmode') ? $('blWmode').value : 'closed'),
               half_gain:   ($('blHalfGain') ? parseFloat($('blHalfGain').value) : 100),
               half_sell:   ($('blHalfSell') ? parseFloat($('blHalfSell').value) : 50),
+              tp_bekle:    ($('blTpBekle') ? $('blTpBekle').value : 'kapali'),
               dolum:       ($('blDolum') ? $('blDolum').value : 'acilis'),
               maliyet_bps: ($('blMaliyet') ? parseFloat($('blMaliyet').value) : 5),
               nakit_faiz:  ($('blFaiz') ? $('blFaiz').value === '1' : true),
@@ -520,7 +909,7 @@ function renderEqChart(){
     {label:'Strateji',data:eqStrat,borderColor:'#27c281',borderWidth:1.6,pointRadius:0,tension:.1,spanGaps:true},
     {label:benchLabel,data:eqSpy,borderColor:'#5aa2ff',borderWidth:1.2,pointRadius:0,tension:.1,borderDash:[4,3],spanGaps:true}]},
     options:{responsive:true,maintainAspectRatio:false,interaction:{intersect:false,mode:'index'},
-      plugins:{legend:{labels:{color:'#8a95ad'}},
+      plugins:{zoom: ZOOM, legend:{labels:{color:'#8a95ad'}},
         tooltip:{callbacks:{label:c=>c.dataset.label+': $'+Math.round(c.parsed.y).toLocaleString('en-US')}}},
       scales:{x:{ticks:{color:'#8a95ad',maxTicksLimit:8,maxRotation:0,autoSkip:true},grid:{color:'#1c2531'}},
               y:{type: log?'logarithmic':'linear',
@@ -530,14 +919,33 @@ function renderEqChart(){
 // Sessiz JS hatası "çalışmıyor" gibi görünür. Hata artık sayfada, düğmenin
 // altında, satır numarasıyla birlikte gösterilir.
 // Sayfanın yüklendiği andaki sürüm damgası (Last-Modified → epoch sn)
+// Görünür sürüm damgası: "bende eski sayfa mı var" sorusunu bitirir.
+// Sunucudaki dosya değiştiğinde bu tarih de değişir; sekmedeki tarih eskiyse
+// sayfa bayattır.
+function surumDamgasi(){
+  const el = $('surum-damgasi'); if(!el) return;
+  const t = Date.parse(document.lastModified);
+  el.textContent = 'arayüz sürümü: ' + (isNaN(t) ? '?' :
+    new Date(t).toLocaleString('tr-TR', {day:'2-digit', month:'2-digit',
+      year:'numeric', hour:'2-digit', minute:'2-digit'}));
+}
+
 const PAGE_MTIME = (function(){
   const v = Date.parse(document.lastModified);
   return isNaN(v) ? 0 : Math.floor(v/1000);
 })();
 
-function showErr(msg){
+function showErr(msg, dugme){
   const b=$('errbox'); if(!b) return;
   b.style.display=''; b.textContent=msg;
+  // Telefonda klavye kısayolu yok; eylem gerekiyorsa DOKUNULABİLİR düğme koy.
+  if(dugme){
+    const d=document.createElement('button');
+    d.className='btn'; d.textContent=dugme.metin;
+    d.style.marginTop='8px'; d.style.display='block';
+    d.onclick=dugme.calistir;
+    b.appendChild(d);
+  }
 }
 function clearErr(){ const b=$('errbox'); if(b){ b.style.display='none'; b.textContent=''; } }
 window.addEventListener('error', e=>{
@@ -613,7 +1021,14 @@ function btMergeTrade(t){
 async function showTrade(idx){
   const t0=btTradesBT[idx]; if(!t0) return;
   const t=btMergeTrade(t0);
-  const card=$('bt-trade-chart-card'); card.style.display='';
+  const card=$('bt-trade-chart-card');
+  // Kart panel-bt içinde duruyor. Kâğıt sekmesi açıkken o panel `hide` ile
+  // gizli olduğundan grafik doğru çiziliyor ama GÖRÜNMÜYORDU. Kartı, tıklamanın
+  // geldiği görünür panelin yuvasına taşı.
+  const paperAcik = $('panel-paper') && !$('panel-paper').classList.contains('hide');
+  const yuva = paperAcik ? $('pp-grafik-yuva') : $('bt-grafik-yuva');
+  if(yuva && card.parentElement !== yuva) yuva.appendChild(card);
+  card.style.display='';
   $('bt-trade-chart-title').textContent=`🕯️ ${t.symbol} — ${t.outcome}${t.partial_price!=null?' (+ kısmi TP)':''}`;
   $('bt-trade-chart-meta').textContent='OHLCV yükleniyor…';
   card.scrollIntoView({behavior:'smooth',block:'nearest'});
@@ -748,10 +1163,12 @@ async function runBacktest(){
     // BAYAT SEKME: sayfa yüklendikten sonra backtest.html değiştiyse, sekmedeki
     // JS eskidir ve sessizce yanlış davranabilir. Sunucu diskteki mtime'ı döner.
     if(d.ui_mtime && PAGE_MTIME && Math.abs(d.ui_mtime - PAGE_MTIME) > 2){
-      showErr('⚠️ SAYFA ESKİ — arayüz sunucudaki sürümden farklı.\n'
-        + '   Ctrl+Shift+R ile sert yenile, sonra tekrar dene.\n'
+      showErr('⚠️ SAYFA ESKİ — bu sekmedeki arayüz sunucudaki sürümden farklı.\n'
+        + '   Sonuçlar göründü ama ESKİ kodla üretildi; yenilemeden güvenme.\n'
+        + '   Masaüstü: Ctrl+Shift+R · Telefon: aşağıdaki düğme ya da sekmeyi kapatıp aç.\n'
         + '   (sekme: '+new Date(PAGE_MTIME*1000).toLocaleString('tr-TR')
-        + ' · sunucu: '+new Date(d.ui_mtime*1000).toLocaleString('tr-TR')+')');
+        + ' · sunucu: '+new Date(d.ui_mtime*1000).toLocaleString('tr-TR')+')',
+        {metin:'🔄 Sayfayı yenile', calistir:()=>location.reload()});
     }
     renderBacktest(d);
     $('hint').textContent='';
@@ -768,6 +1185,10 @@ function renderBacktest(d){
   benchLabel = d.bench_label || 'SPY';
   if(c.method === 'sarkac'){ renderSarkac(d); return; }
   if(c.method === 'rejim' || c.method === 'makro' || c.method === 'deney' || c.method === 'belge' || c.method === 'usta'){ renderRejim(d); return; }
+}   // ← renderBacktest burada biter. Kapanış eksikti: aşağıdaki altı
+    // fonksiyon (renderSarkac/renderRejim/sigMarkerDS/constDS/
+    // renderSigCharts/renderRejimCharts) onun İÇİNE gömülüyor ve
+    // global olmuyordu — dışarıdan çağrılamıyorlardı.
 function renderSarkac(d){
   const c=d.config, m=d.metrics;
   $('bt-cfgline').textContent =
@@ -865,8 +1286,8 @@ function renderRejim(d){
   const us = c.method === 'usta';                  // 🏆 Usta-5 (ölçümle seçilmiş bileşim)
   const mk = c.method === 'makro' || dy;           // ikisi de MAKRO faktörlü / maliyetsiz
   $('bt-cfgline').textContent =
-    (us ? `🏆 Usta-5 · ${c.n_factors} piyasa faktörü · ${c.vol_hedef ? 'çukur koruması %'+c.vol_hedef : 'çukur koruması KAPALI'} · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'açık':'kapalı'} · ${c.half_gain ? 'kâr satışı +%'+c.half_gain+'’de %'+c.half_sell : 'kâr satışı KAPALI'}`
-        : bl ? `🧾 Belge-5 · ${c.n_factors} faktör (KRE·GEN·DOL·REE·LİK) · ${c.dolum==='acilis'?'ertesi gün AÇILIŞ':'aynı kapanış'} dolumu · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'AÇIK ('+c.nakit_seri+')':'kapalı'} · ${c.half_gain ? 'kâr satışı +%'+c.half_gain+'’de %'+c.half_sell : 'kâr satışı KAPALI'}`
+    (us ? `🏆 Usta-5 · ${c.n_factors} piyasa faktörü · ${c.vol_hedef ? 'çukur koruması %'+c.vol_hedef : 'çukur koruması KAPALI'} · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'açık':'kapalı'} · ${c.half_gain ? 'kâr satışı +%'+c.half_gain+'’de %'+c.half_sell : 'kâr satışı KAPALI'}${c.tp_bekle && c.tp_bekle !== 'kapali' ? ' · TP sonrası bekletme: '+c.tp_bekle : ''}`
+        : bl ? `🧾 Belge-5 · ${c.n_factors} faktör (KRE·GEN·DOL·REE·LİK) · ${c.dolum==='acilis'?'ertesi gün AÇILIŞ':'aynı kapanış'} dolumu · ${c.maliyet_bps} bps · nakit faizi ${c.nakit_faiz?'AÇIK ('+c.nakit_seri+')':'kapalı'} · ${c.half_gain ? 'kâr satışı +%'+c.half_gain+'’de %'+c.half_sell : 'kâr satışı KAPALI'}${c.tp_bekle && c.tp_bekle !== 'kapali' ? ' · TP sonrası bekletme: '+c.tp_bekle : ''}`
         : dy ? `🔬 Deney-5 · ${c.n_factors} MAKRO faktör (8568'li aramanın kazananı, ${(c.macro_source||'').toUpperCase()}) · MALİYET YOK · DENEYSEL`
         : mk ? `🌐 Makro-5 · ${c.n_factors} MAKRO faktörlü rejim skoru (${(c.macro_source||'').toUpperCase()}) · MALİYET YOK`
         : `🧭 Rejim-5 · ${c.n_factors} faktörlü rejim skoru`)
@@ -1034,7 +1455,7 @@ function renderSigCharts(){
   sigPriceChart=new Chart($('sigprice'),{type:'line',data:{labels:SIG.dates,datasets:pds},
     options:{responsive:true,maintainAspectRatio:false,animation:false,
       interaction:{intersect:false,mode:'index'},
-      plugins:{legend:{labels:{color:AXIS,usePointStyle:true}},
+      plugins:{zoom: ZOOM, legend:{labels:{color:AXIS,usePointStyle:true}},
         tooltip:{callbacks:{label:c=>c.parsed.y==null?null:c.dataset.label+': $'+Number(c.parsed.y).toFixed(2)}}},
       scales:scalesP}});
 
@@ -1049,7 +1470,7 @@ function renderSigCharts(){
   ]},
     options:{responsive:true,maintainAspectRatio:false,animation:false,
       interaction:{intersect:false,mode:'index'},
-      plugins:{legend:{labels:{color:AXIS,usePointStyle:true}},
+      plugins:{zoom: ZOOM, legend:{labels:{color:AXIS,usePointStyle:true}},
         tooltip:{callbacks:{label:c=>c.parsed.y==null?null:c.dataset.label+': '+Number(c.parsed.y).toFixed(1)}}},
       scales:{x:{ticks:{color:AXIS,maxTicksLimit:9,maxRotation:0,autoSkip:true},grid:{color:GRID}},
               y:{min:0,max:100,ticks:{color:AXIS,stepSize:20},grid:{color:GRID},
@@ -1089,7 +1510,7 @@ function renderRejimCharts(){
   sigPriceChart=new Chart($('sigprice'),{type:'line',data:{labels:SIG.dates,datasets:pds},
     options:{responsive:true,maintainAspectRatio:false,animation:false,
       interaction:{intersect:false,mode:'index'},
-      plugins:{legend:{labels:{color:AXIS,usePointStyle:true}},
+      plugins:{zoom: ZOOM, legend:{labels:{color:AXIS,usePointStyle:true}},
         tooltip:{callbacks:{label:c=>c.parsed.y==null?null:c.dataset.label+': $'+Number(c.parsed.y).toFixed(2)}}},
       scales:scalesP}});
 
@@ -1105,7 +1526,7 @@ function renderRejimCharts(){
   ]},
     options:{responsive:true,maintainAspectRatio:false,animation:false,
       interaction:{intersect:false,mode:'index'},
-      plugins:{legend:{labels:{color:AXIS,usePointStyle:true}},
+      plugins:{zoom: ZOOM, legend:{labels:{color:AXIS,usePointStyle:true}},
         tooltip:{callbacks:{label:c=>c.parsed.y==null?null:c.dataset.label+': '+Number(c.parsed.y).toFixed(1)}}},
       scales:{x:{ticks:{color:AXIS,maxTicksLimit:9,maxRotation:0,autoSkip:true},grid:{color:GRID}},
               y:{min:0,max:100,ticks:{color:AXIS,stepSize:20},grid:{color:GRID},
@@ -1113,8 +1534,9 @@ function renderRejimCharts(){
 }
 
 // tek-enstrüman yöntemleri
-}
-if(location.hash==='#qs') showTab('qs');
+// Derin bağlantı: #paper ile doğrudan kâğıt takip sekmesi açılır.
+// Önce '#qs' yazıyordu — o sekme bu panoda hiç olmadı.
+if(location.hash === '#paper') showTab('paper');
 
 /* ---- Görünür/anlık tooltip: tüm title'ları stilize kutuya çevirir (statik + JS-üretilen) ---- */
 (function(){

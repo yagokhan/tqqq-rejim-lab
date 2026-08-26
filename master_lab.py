@@ -93,6 +93,7 @@ DIP_LOSS_STOP = 30.0
 RECOVERY_DAYS = 60
 HALF_GAIN = 100.0     # kâr satışı eşiği (%); 0 = kapalı
 HALF_FRAC = 0.50      # eşiğe gelince pozisyonun ne kadarı satılır (1,0 = tamamı)
+TP_BEKLE = "kapali"   # TP tam çıkıştan sonra yeniden girişi bekletme kipi
 EMA_LEN = 200
 WRSI_LEN = 14
 
@@ -125,7 +126,8 @@ def backtest(qqq_df, tqqq_df, score, nakit, start=None, end=None,
              weekly_mode="developing", vol_hedef=VOL_HEDEF, vol_bant=VOL_BANT,
              vol_win=VOL_WIN, maliyet_bps=MALIYET_BPS, nakit_faiz=True,
              bilesik=True, sinyal_kaydir=0,
-             half_gain=HALF_GAIN, half_frac=HALF_FRAC) -> dict:
+             half_gain=HALF_GAIN, half_frac=HALF_FRAC,
+             tp_bekle=TP_BEKLE) -> dict:
     """Usta-5'in durum makinesi.
 
     ZAMANLAMA: karar barın KAPANIŞINDA verilir, dolum AYNI kapanıştan yapılır
@@ -177,6 +179,7 @@ def backtest(qqq_df, tqqq_df, score, nakit, start=None, end=None,
     cash, shares = float(capital), 0.0
     pos = None
     trades, eq, marks, agirlik = [], [], [], []
+    tp_kilit = False              # TP tam çıkıştan sonra normal alım kilidi
     days_in = n_dengeleme = 0
     faiz_kazanc = maliyet_top = 0.0
 
@@ -232,6 +235,10 @@ def backtest(qqq_df, tqqq_df, score, nakit, start=None, end=None,
                 if oran >= 1.0:
                     marks.append((d, "sat"))
                     pos, shares = None, 0.0
+                    # Ölçüldü: tam çıkışlı TP'lerin HEPSİ 1 bar sonra geri
+                    # giriliyordu (10/10) — yani saf gidiş-dönüş. Kilit açıkken
+                    # normal alım, şartlar önce bozulana kadar beklet.
+                    tp_kilit = tp_bekle != "kapali"
                 else:
                     marks.append((d, "yarim"))
 
@@ -261,11 +268,26 @@ def backtest(qqq_df, tqqq_df, score, nakit, start=None, end=None,
 
         # ---- 3) ALIM (yalnız bar başında nakitteysek)
         if was_flat and shares == 0.0 and np.isfinite(p) and p > 0:
+            # KİLİT AÇILIŞI: şartlar önce bozulmalı. İki ölçüt seçilebilir —
+            # "satis": normal çıkış şartı fiilen tetiklensin (skor<%30 · QQQ
+            #          EMA200 altına · haftalık RSI<45)
+            # "alim" : alım şartı bir kez YANLIŞ olsun (daha gevşek)
+            # Alım ve satış şartları birbirini dışladığı için kilit açıldığı
+            # barda zaten alım olamaz; en erken sonraki bar.
+            if tp_kilit:
+                if tp_bekle == "satis":
+                    if ((np.isfinite(s) and s < SCORE_EXIT) or below
+                            or (np.isfinite(rr) and rr < RSI_EXIT)):
+                        tp_kilit = False
+                elif not (np.isfinite(s) and np.isfinite(rr)
+                          and s >= SCORE_BUY and above and rr > RSI_BUY):
+                    tp_kilit = False
             kind = None
             if np.isfinite(rr) and np.isfinite(s) and rr < RSI_DIP and s >= SCORE_DIP:
                 kind = "dip"
             elif (np.isfinite(s) and np.isfinite(rr)
-                  and s >= SCORE_BUY and above and rr > RSI_BUY):
+                  and s >= SCORE_BUY and above and rr > RSI_BUY
+                  and not tp_kilit):          # kilitliyken normal alım yok
                 kind = "normal"
             if kind:
                 o = _oran(vol_s.loc[d] if d in vol_s.index else np.nan, vol_hedef)
@@ -416,6 +438,9 @@ def run_api(params: dict) -> dict:
     hs = float(p.get("half_sell", HALF_FRAC * 100))
     if not (1 <= hs <= 100):
         raise ValueError("Satılacak oran %1-%100 arası olmalı")
+    tpb = str(p.get("tp_bekle", TP_BEKLE) or "kapali")
+    if tpb not in ("kapali", "satis", "alim"):
+        raise ValueError("tp_bekle: 'kapali', 'satis' veya 'alim'")
     faiz = bool(p.get("nakit_faiz", True))
     bilesik = bool(p.get("bilesik", True))
     cap = float(p.get("initial_capital", INITIAL_CAPITAL))
@@ -435,7 +460,7 @@ def run_api(params: dict) -> dict:
                  start=str(start_ts.date()), end=str(end_ts.date()), capital=cap,
                  weekly_mode=wmode, vol_hedef=vh, vol_bant=vb,
                  maliyet_bps=bps, nakit_faiz=faiz, bilesik=bilesik,
-                 half_gain=hg, half_frac=hs / 100.0)
+                 half_gain=hg, half_frac=hs / 100.0, tp_bekle=tpb)
     cal = r["calendar"]
     allt = r["trades"] + ([r["acik"]] if r["acik"] else [])
     m = stats(r["equity"], r["trades"], r["acik"], r["exposure"], cap, r)
@@ -467,7 +492,8 @@ def run_api(params: dict) -> dict:
             "score_buy": SCORE_BUY, "score_exit": SCORE_EXIT,
             "score_dip": SCORE_DIP, "score_dip_exit": SCORE_DIP_EXIT,
             "rsi_buy": RSI_BUY, "rsi_exit": RSI_EXIT, "rsi_dip": RSI_DIP,
-            "half_gain": hg, "half_sell": hs, "dip_loss_stop": DIP_LOSS_STOP,
+            "half_gain": hg, "half_sell": hs, "tp_bekle": tpb,
+            "dip_loss_stop": DIP_LOSS_STOP,
             "recovery_days": RECOVERY_DAYS, "allow_dip": True, "dip_promote": False,
             "smooth": 5, "weekly_mode": wmode, "zero_cost": (bps == 0),
             "vol_hedef": vh, "vol_bant": vb, "vol_dip_tam": False,

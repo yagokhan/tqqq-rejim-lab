@@ -24,11 +24,19 @@ function mk(id) {
   return {
     id, style: {}, dataset: {}, value: '', textContent: '', innerHTML: '',
     className: '', checked: false, disabled: false, title: '', children: [],
-    appendChild() {}, addEventListener() {}, removeEventListener() {},
+    appendChild(c) { if (c) c.parentElement = this; },
+    addEventListener() {}, removeEventListener() {},
     scrollIntoView() {}, setAttribute() {}, getAttribute: () => null,
     insertAdjacentHTML() {}, focus() {}, click() {}, remove() {},
     querySelector: () => null, querySelectorAll: () => [], closest: () => null,
-    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    _cls: new Set(),
+    classList: {
+      add(c) { this._o._cls.add(c); },
+      remove(c) { this._o._cls.delete(c); },
+      toggle(c, on) { const v = on === undefined ? !this._o._cls.has(c) : !!on;
+                      v ? this._o._cls.add(c) : this._o._cls.delete(c); },
+      contains(c) { return this._o._cls.has(c); },
+    },
     getBoundingClientRect: () => ({ top: 0, left: 0, width: 0, height: 0 }),
     parentElement: { clientWidth: 900, clientHeight: 380 }, width: 900, height: 380,
     getContext() {
@@ -41,7 +49,29 @@ function mk(id) {
     },
   };
 }
-for (const m of html.matchAll(/id="([^"]+)"/g)) store[m[1]] = mk(m[1]);
+for (const m of html.matchAll(/id="([^"]+)"/g)) {
+  const el = mk(m[1]);
+  el.classList._o = el;          // classList sahibinin _cls kümesine yazsın
+  store[m[1]] = el;
+}
+
+// <select>'lerin BAŞLANGIÇ değerini HTML'den al: `selected` varsa o, yoksa
+// ilk seçenek (tarayıcı davranışı). Bunsuz her kontrol '' okunuyordu ve
+// "varsayılan ayar canlıdan farklı" gibi sahte farklar üretiyordu.
+for (const m of html.matchAll(/<select[^>]*id="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) {
+  const [, id, govde] = m;
+  const secili = /<option[^>]*value="([^"]*)"[^>]*\bselected\b/.exec(govde);
+  const ilk = /<option[^>]*value="([^"]*)"/.exec(govde);
+  const v = secili ? secili[1] : (ilk ? ilk[1] : '');
+  if (store[id]) {
+    store[id].value = v;
+    store[id].options = [...govde.matchAll(/<option[^>]*value="([^"]*)"[^>]*>([\s\S]*?)<\/option>/g)]
+      .map(o => ({ value: o[1], textContent: o[2] }));
+    Object.defineProperty(store[id], 'selectedIndex', {
+      get(){ return Math.max(0, this.options.findIndex(o => o.value === String(this.value))); }
+    });
+  }
+}
 
 global.addEventListener = () => {}; global.removeEventListener = () => {};
 global.window = global; global.self = global; global.devicePixelRatio = 1;
@@ -54,21 +84,34 @@ global.Chart = function (cv, cfg) {
   // Grafik GERÇEKTEN kuruluyor mu? Eski test bunu ölçmüyordu ve
   // renderRejimCharts'ın eksik fonksiyona düşmesini kaçırdı: hata
   // `try{}catch{}` içinde yutuluyordu.
+  const z = cfg && cfg.options && cfg.options.plugins && cfg.options.plugins.zoom;
   global.__charts.push({ id: cv && cv.id, tip: cfg && cfg.type,
-                         seri: cfg && cfg.data && (cfg.data.datasets||[]).length });
-  return { destroy() {}, update() {}, data: {}, options: {} };
+                         seri: cfg && cfg.data && (cfg.data.datasets||[]).length,
+                         zoom: !!(z && z.zoom && z.zoom.wheel && z.zoom.pinch) });
+  return { destroy() {}, update() {}, data: {}, options: {}, resetZoom() {} };
 };
 global.Chart.register = () => {};
 global.Chart.defaults = { font: {}, plugins: { legend: {} }, scale: {} };
 global.__hist = null;
-global.fetch = async () => ({ ok: true, status: 200, json: async () => global.__hist || {} });
+// URL'e göre yönlendirir: işlem grafiği için testin enjekte ettiği veri
+// (__hist), diğer uç noktalar için GERÇEK sunucu. Tek bir sahte ile hem
+// grafik yolu hem canlı-profil yolu sınanabilsin.
+global.fetch = async (u, opt) => {
+  const yol = String(u);
+  if (yol.includes('/api/history/'))
+    return { ok: true, status: 200, json: async () => global.__hist || {} };
+  const url = yol.startsWith('http') ? yol : `http://127.0.0.1:${PORT}${yol}`;
+  const veri = (opt && opt.method === 'POST') ? post(url, opt.body) : curl(url);
+  return { ok: true, status: 200, json: async () => veri };
+};
 global.document = {
   getElementById: id => store[id] || (store[id] = mk(id)),
   querySelector: sel => { const m = /^#(.+)$/.exec(sel); return m ? (store[m[1]] || (store[m[1]] = mk(m[1]))) : mk('x'); },
   querySelectorAll: () => [], createElement: mk, addEventListener() {},
   body: { appendChild() {}, style: {} }, documentElement: mk('html'),
 };
-vm.runInThisContext(js);
+let __yukHata = null;
+try { vm.runInThisContext(js); } catch (e) { __yukHata = e; }
 
 const curl = u => JSON.parse(cp.execSync(`curl -sS "${u}"`, { maxBuffer: 1e8 }).toString());
 const post = (u, b) => JSON.parse(cp.execSync(
@@ -81,6 +124,21 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
 
 (async () => {
   console.log(`backtest.html + http://127.0.0.1:${PORT}\n`);
+  // Script YÜKLENİRKEN patlarsa sonrası hiç tanımlanmaz; sessiz geçmesin.
+  ok(!__yukHata, `script yüklenirken hata: ${__yukHata && __yukHata.message}`);
+
+  // KAPSAM BEKÇİSİ: satır başında yazılmış her fonksiyon global olmalı.
+  // renderBacktest'in kapanış süsü eksikti ve altı fonksiyon onun İÇİNE
+  // gömülmüştü; sayfa çalışıyor görünüyordu çünkü hepsi aynı kapsamdan
+  // çağrılıyordu, ama dışarıdan (yeni kod) erişilemiyorlardı.
+  {
+    const adlar = (js.match(/^function ([A-Za-z_$][\w$]*)/gm) || []).map(x => x.slice(9));
+    const yok = adlar.filter(f => typeof global[f] !== 'function');
+    ok(yok.length === 0, `global kapsama çıkmayan fonksiyon: ${yok.join(', ')} `
+       + `— bir fonksiyonun kapanış süsü eksik olabilir`);
+    console.log(`  kapsam: ${adlar.length} fonksiyon, ${adlar.length - yok.length} global`);
+  }
+
   const veriler = {};
   for (const y of YONTEMLER) {
     const d = post(`http://127.0.0.1:${PORT}/api/${y}`, '{"period":"5y"}');
@@ -105,6 +163,10 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     ok(c.some(x => x.id === 'eqchart'), `${y}: sermaye eğrisi çizilmedi`);
     ok(c.some(x => x.id === 'sigprice'), `${y}: sinyal fiyat grafiği çizilmedi`);
     ok(c.some(x => x.id === 'sigrsi'), `${y}: osilatör grafiği çizilmedi`);
+    // Zoom: kurulan her grafikte tekerlek+pinch yapılandırması olmalı.
+    // Eksikse telefonda grafik hiç yakınlaştırılamaz (sessiz kusur).
+    const zsuz = c.filter(x => !x.zoom).map(x => x.id);
+    ok(zsuz.length === 0, `${y}: zoom yapılandırması olmayan grafik: ${zsuz.join(', ')}`);
     // ── MaxDD NEREDE: metrik ↔ tablo işaretleri tutarlı mı ──
     // Bu ölçü günlük portföy değerinden gelir; tepesi/dibi bir işlemin
     // ORTASINA düşebilir. İşaretler sayılarla birebir uyuşmalı.
@@ -133,6 +195,138 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     console.log(`  ${y.padEnd(7)} ✓ ${c.length} grafik · çukur ${mm.dd_span}% ${mm.dd_peak}→${mm.dd_trough} (tepe:${bekTepe} dip:${bekDip} pencere:${bekAra} işlem)`);
   }
 
+  // ── 🧾 Kâğıt takip sayfası ──
+  // Sekme geçişi Qulla'dan kalma `tab-qs` yüzünden TypeError veriyordu;
+  // burada hem geçiş hem sayfanın dolduğu sınanır.
+  console.log('\nKâğıt takip sayfası:');
+  {
+    let patladi = null;
+    try { showTab('bt'); } catch (e) { ok(false, `showTab('bt') çöktü: ${e.message}`); }
+    // Gerçek kullanımda kullanıcı KÂĞIT sekmesindeyken satıra tıklar; test de
+    // öyle dursun, yoksa görünürlük denetimi yanlış panelde ölçer.
+    try { showTab('paper'); } catch (e) { patladi = e.message; }
+    ok(!patladi, `showTab('paper') çöktü: ${patladi}`);
+    ok($('panel-paper').classList.contains('hide') === false, 'kâğıt paneli açılmadı');
+    ok($('panel-bt').classList.contains('hide') === true, 'backtest paneli gizlenmedi');
+
+    const pd = curl(`http://127.0.0.1:${PORT}/api/paper`);
+    ok(!pd.error, `/api/paper hatası: ${pd.error || ''}`);
+    if (!pd.error) {
+      global.__charts = [];
+      store['errbox'].textContent = '';
+      renderPaper(pd);
+      ok((store['pp-metrics'].innerHTML || '').includes('Portföy'), 'metrik kartları boş');
+      ok((store['pp-sinyal'].innerHTML || '').includes('rejim skoru'), 'sinyal kutusu boş');
+      // Çıkış kriterleri: kural sayısı veriyle uyuşmalı, en yakın tetik görünmeli
+      ok(pd.cikis && Array.isArray(pd.cikis.kurallar), '/api/paper içinde cikis yok');
+      if (pd.cikis) {
+        const ch = store['pp-cikis'].innerHTML || '';
+        for (const k of pd.cikis.kurallar)
+          ok(ch.includes(k.ad), `çıkış kuralı kartta yok: ${k.ad}`);
+        if (pd.cikis.en_yakin)
+          ok(ch.includes(pd.cikis.en_yakin.ad), 'en yakın tetik gösterilmiyor');
+        ok(ch.includes(pd.cikis.tp_kullanildi ? 'ikinci TP yok' : 'satılır'),
+           'kâr satışı durumu yazmıyor');
+        // dip pozisyonunda NORMAL kuralları görünmemeli (kural setleri farklı)
+        if (pd.cikis.tur === 'dip')
+          ok(!ch.includes('haftalık RSI <'), 'dip pozisyonunda normal kuralı sızmış');
+      }
+      ok((store['pp-trades'].innerHTML || '').includes('Maks kâr'), 'işlem tablosu boş');
+      ok((store['pp-baslik'].textContent || '').includes('BELGE-5'), 'başlık yanlış');
+      ok(Number(store['pp-trade-n'].textContent) === pd.trades.length, 'işlem sayacı tutmuyor');
+      ok(global.__charts.some(x => x.id === 'pp-chart'), 'sermaye eğrisi çizilmedi');
+      const ppz = global.__charts.filter(x => !x.zoom).map(x => x.id);
+      ok(ppz.length === 0, `kâğıt sayfasında zoom'suz grafik: ${ppz.join(', ')}`);
+      // Günlük K/Z: veriden gelmeli ve kartta görünmeli
+      ok(pd.gunluk && pd.gunluk.tarih, '/api/paper içinde gunluk yok');
+      // Piyasa AÇIKKEN kart canlıya dönmeli — sahte bir canli bloğuyla sına
+      // (gerçek seans saatini bekleyemeyiz).
+      {
+        const sahte = JSON.parse(JSON.stringify(pd));
+        sahte.canli = {fiyat: 70.27, saat_et: '11:45', tarih_et: '2026-08-26',
+                       taban_gun: '2026-08-25', taban: 18960, varlik: 19100,
+                       tutar: 140, yuzde: 0.7384};
+        renderPaper(sahte);
+        const h = store['pp-metrics'].innerHTML || '';
+        ok(h.includes('CANLI') && h.includes('11:45'), 'piyasa açıkken CANLI kartı yok');
+        renderPaper(pd);   // gerçek veriye geri dön
+        ok(!(store['pp-metrics'].innerHTML || '').includes('CANLI'),
+           'piyasa kapalıyken CANLI kartı kalmış');
+      }
+      if (pd.gunluk) {
+        const beklenen = pd.gunluk.son - pd.gunluk.onceki;
+        ok(Math.abs(pd.gunluk.tutar - beklenen) < 0.01,
+           `gunluk.tutar ${pd.gunluk.tutar} ≠ son−önceki ${beklenen}`);
+        ok((store['pp-metrics'].innerHTML || '').includes(pd.gunluk.tarih),
+           'günlük K/Z kartı tarihi göstermiyor');
+      }
+      ok(!(store['errbox'].textContent || ''), `hata kutusu doldu: ${store['errbox'].textContent}`);
+      // pano ile Telegram AYNI motordan beslenir: başlangıç ve defter uyuşmalı
+      ok(pd.baslangic === '2026-03-26', `başlangıç ${pd.baslangic} (2026-03-26 olmalı)`);
+      ok(pd.acik && pd.acik.giris === '2026-03-27', `açık pozisyon girişi ${pd.acik && pd.acik.giris}`);
+      // Satıra tıklama yolu: açık pozisyonun exit_date'i "AÇIK (…)" biçiminde,
+      // düz `new Date()` bunu Invalid time value yapardı.
+      for (let i = 0; i < pd.trades.length; i++) {
+        const t = pd.trades[i], g = iso(t.entry_date), c = iso(t.exit_date);
+        global.__hist = curl(`http://127.0.0.1:${PORT}/api/history/${t.symbol}`
+          + `?from=${shift(g, -60)}&to=${shift(c, 35)}`);
+        OPS = []; store['bt-trade-chart-meta'].textContent = '';
+        await showTrade(i);
+        const meta = store['bt-trade-chart-meta'].textContent || '';
+        ok(!meta.startsWith('Grafik verisi alınamadı'),
+           `kâğıt işlem #${i} grafiği açılmadı: ${meta}`);
+        // GÖRÜNÜRLÜK: grafik kartı panel-bt'nin içinde duruyor; kâğıt sekmesi
+        // açıkken o panel gizli olduğundan grafik çizilse bile GÖRÜNMÜYORDU.
+        const kart = store['bt-trade-chart-card'];
+        ok(kart.style.display !== 'none', `kâğıt işlem #${i}: grafik kartı gizli`);
+        ok(kart.parentElement && kart.parentElement.id === 'pp-grafik-yuva',
+           `kâğıt işlem #${i}: grafik kartı görünür panele taşınmamış `
+           + `(ebeveyn: ${kart.parentElement && kart.parentElement.id})`);
+      }
+      console.log(`  ✓ ${pd.yontem.ad} · ${pd.baslangic}→${pd.son_bar} · `
+        + `$${Math.round(pd.metrics.son)} (${pd.metrics.roi.toFixed(1)}%) · `
+        + `${pd.trades.length} işlem · ${global.__charts.length} grafik`);
+    }
+  }
+
+  // ── 📡 Canlı takip profili ──
+  // Amaç: panoda seçili ayarın Telegram'daki canlı takiple aynı olup
+  // olmadığı hiç şüpheye yer bırakmadan görünsün.
+  console.log('\nCanlı takip profili:');
+  {
+    const cd = curl(`http://127.0.0.1:${PORT}/api/canli`);
+    ok(!cd.error, `/api/canli hatası: ${cd.error || ''}`);
+
+    await canliAyariGetir();
+    // Panonun varsayılanı canlıdan farklı olmalı (varsayılan Cuma okuması)
+    const oncesi = canliFarklar();
+    ok(Array.isArray(oncesi), 'canliFarklar() dizi döndürmedi');
+    // Panonun varsayılanı 'Cuma kapanışı', canlı 'her günün kapanışı' →
+    // en az bu fark görünmeli. Sahte fark üretmediğimizden emin olmak için
+    // farkın SADECE gerçek olanları içerdiğini de sınıyoruz.
+    ok(oncesi.length > 0, 'varsayılan ayar canlıyla aynı görünüyor — rozet işe yaramaz');
+    ok(oncesi.some(x => x.ad.includes('haftalık RSI')),
+       `beklenen fark (haftalık RSI okuması) yok: ${oncesi.map(x => x.ad).join(', ')}`);
+    ok((store['bl-canli-durum'].innerHTML || '').includes('FARKLI'),
+       'fark varken rozet FARKLI demiyor');
+
+    canliAyariYukle();
+    const sonrasi = canliFarklar();
+    ok(sonrasi.length === 0, `profil yüklendi ama hâlâ fark var: `
+       + sonrasi.map(x => x.ad).join(', '));
+    ok((store['bl-canli-durum'].innerHTML || '').includes('AYNI'),
+       'fark yokken rozet AYNI demiyor');
+
+    // ASIL GÜVENCE: profil yüklüyken üretilen istek canlı ayarla birebir olmalı
+    const pay = buildBelgePayload();
+    const bekle = {weekly_mode: 'developing', dolum: 'acilis', half_gain: 100,
+                   half_sell: 50, tp_bekle: 'kapali', maliyet_bps: 5, nakit_faiz: true};
+    for (const [k, v] of Object.entries(bekle))
+      ok(pay[k] === v, `profil sonrası ${k}=${JSON.stringify(pay[k])}, beklenen ${JSON.stringify(v)}`);
+    console.log(`  ✓ ${cd.emoji} ${cd.yontem} · ${Object.keys(cd.kontrol).length} ayar · `
+      + `varsayılanda ${oncesi.length} fark, yüklendikten sonra 0`);
+  }
+
   console.log('\nPanel görünürlüğü:');
   const paneller = YONTEMLER.map(y => y + '-params');
   for (const y of YONTEMLER) {
@@ -141,6 +335,23 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     const gorunen = paneller.filter(id => store[id] && store[id].style.display === '');
     ok(gorunen.length === 1 && gorunen[0] === y + '-params', `${y}: panel ${gorunen.join(',') || 'yok'}`);
     console.log(`  ${y.padEnd(7)} → ${gorunen.join(', ') || '(yok)'}`);
+  }
+
+  // Backtest sekmesine dön: kart geri taşınmalı (çift yönlü sınav).
+  showTab('bt');
+  {
+    const d0 = veriler[YONTEMLER[0]];
+    if (d0) {
+      renderBacktest(d0);
+      global.__hist = curl(`http://127.0.0.1:${PORT}/api/history/${d0.trades[0].symbol}`
+        + `?from=${shift(iso(d0.trades[0].entry_date), -60)}`
+        + `&to=${shift(iso(d0.trades[0].exit_date), 35)}`);
+      await showTrade(0);
+      const kart = store['bt-trade-chart-card'];
+      ok(kart.parentElement && kart.parentElement.id === 'bt-grafik-yuva',
+         `backtest sekmesinde kart geri taşınmamış (ebeveyn: `
+         + `${kart.parentElement && kart.parentElement.id})`);
+    }
   }
 
   console.log('\nİşlem detay grafiği (her yöntemin TÜM işlemleri):');

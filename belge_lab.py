@@ -79,6 +79,7 @@ DIP_LOSS_STOP = 30.0
 RECOVERY_DAYS = 60
 HALF_GAIN = 100.0     # kâr satışı eşiği (%); 0 = kapalı
 HALF_FRAC = 0.50      # eşiğe gelince pozisyonun ne kadarı satılır (1,0 = tamamı)
+TP_BEKLE = "kapali"   # TP tam çıkıştan sonra yeniden girişi bekletme kipi
 EMA_LEN = 200
 WRSI_LEN = 14
 
@@ -410,7 +411,7 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
              ema_len=EMA_LEN, wrsi_len=WRSI_LEN, weekly_mode="developing",
              maliyet_bps=MALIYET_BPS, nakit_faiz=True, sinyal_kaydir=0,
              dolum="acilis", half_gain=HALF_GAIN,
-             half_frac=HALF_FRAC) -> dict:
+             half_frac=HALF_FRAC, tp_bekle=TP_BEKLE) -> dict:
     """Belgedeki durum makinesi.
 
     ZAMANLAMA (belgenin 1. farkı): karar bar t'nin KAPANIŞINDA verilir, emir
@@ -459,6 +460,7 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
     pos = None                    # {px, dt, kind, half, rearmed, basis}
     bekleyen: list[tuple[str, float, str]] = []   # (tur, oran, neden)
     trades, eq, marks, agirlik = [], [], [], []
+    tp_kilit = False              # TP tam çıkıştan sonra normal alım kilidi
     days_in = 0
     faiz_kazanc = 0.0
     maliyet_top = 0.0
@@ -539,6 +541,12 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
                 bekleyen.append(("yarim", oran,
                                  f"+%{half_gain:.0f} kâr satışı (%{oran * 100:.0f})"))
                 pos["half"] = True                     # karar anında işaretlenir
+                if oran >= 1.0 and tp_bekle != "kapali":
+                    # Ölçüldü: tam çıkışlı TP'lerin HEPSİ 1 bar sonra geri
+                    # giriliyordu (11/11) — saf gidiş-dönüş. Kilit, şartlar
+                    # bozulana kadar normal alımı bekletir. Karar anında kurulur,
+                    # çünkü emir de burada sıraya giriyor.
+                    tp_kilit = True
 
             why = None
             held = at[d] - at[pos["dt"]]
@@ -562,11 +570,24 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
                 bekleyen.append(("cikis", 1.0, why))
 
         elif shares == 0.0 and not bekleyen and np.isfinite(p) and p > 0:
+            # KİLİT AÇILIŞI — "satis": normal çıkış şartı fiilen tetiklensin;
+            # "alim": alım şartı bir kez yanlış olsun (daha gevşek). İkisi de
+            # yalnız NORMAL alımı bekletir; dip alımı serbest kalır (panikte
+            # alım yöntemin en büyük tek katkısı).
+            if tp_kilit:
+                if tp_bekle == "satis":
+                    if ((np.isfinite(s) and s < SCORE_EXIT) or below
+                            or (np.isfinite(r) and r < RSI_EXIT)):
+                        tp_kilit = False
+                elif not (np.isfinite(s) and np.isfinite(r)
+                          and s >= SCORE_BUY and above and r > RSI_BUY):
+                    tp_kilit = False
             kind = None
             if np.isfinite(r) and np.isfinite(s) and r < RSI_DIP and s >= SCORE_DIP:
                 kind = "dip"
             elif (np.isfinite(s) and np.isfinite(r)
-                  and s >= SCORE_BUY and above and r > RSI_BUY):
+                  and s >= SCORE_BUY and above and r > RSI_BUY
+                  and not tp_kilit):          # kilitliyken normal alım yok
                 kind = "normal"
             if kind:
                 bekleyen.append(("al", 1.0, kind))
@@ -611,7 +632,17 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
                 "getiri_pct": round((p / pos["px"] - 1) * 100, 2),
                 "kar": round(shares * (p - pos["basis"]), 2), "neden": "AÇIK"}
 
+    # SON DURUM: nakit/hisse dağılımı. `piyasada` gün oranıdır, `ort_pozisyon`
+    # ortalamadır — ikisi de "şu an ne kadarım piyasada" sorusunu YANITLAMAZ.
+    # Yarım satıştan sonra ağırlık düşer ama eski alanların hiçbiri bunu göstermez.
+    _sp = float(px.loc[cal[-1]]) if np.isfinite(px.loc[cal[-1]]) else 0.0
+    _varlik = cash + shares * _sp
+    son_durum = {"nakit": float(cash), "hisse": float(shares), "fiyat": _sp,
+                 "hisse_degeri": float(shares * _sp), "varlik": float(_varlik),
+                 "agirlik": (float(shares * _sp / _varlik) if _varlik > 0 else 0.0)}
+
     return {"equity": pd.Series(dict(eq)).sort_index(), "trades": trades,
+            "son_durum": son_durum,
             "acik": acik, "exposure": days_in / len(cal), "calendar": cal,
             "marks": marks, "score": sw, "wrsi": rw, "ema": qe,
             "tqqq": px, "faiz": faiz_kazanc, "maliyet": maliyet_top,
@@ -744,6 +775,9 @@ def run_api(params: dict) -> dict:
     hs = float(p.get("half_sell", HALF_FRAC * 100))
     if not (1 <= hs <= 100):
         raise ValueError("Satılacak oran %1-%100 arası olmalı")
+    tpb = str(p.get("tp_bekle", TP_BEKLE) or "kapali")
+    if tpb not in ("kapali", "satis", "alim"):
+        raise ValueError("tp_bekle: 'kapali', 'satis' veya 'alim'")
     faiz = bool(p.get("nakit_faiz", True))
     cap = float(p.get("initial_capital", INITIAL_CAPITAL))
 
@@ -761,7 +795,7 @@ def run_api(params: dict) -> dict:
     r = backtest(qqq_df, tqqq_df, reg["score"], d["nakit"],
                  start=str(start_ts.date()), end=str(end_ts.date()), capital=cap,
                  weekly_mode=wmode, maliyet_bps=bps, nakit_faiz=faiz, dolum=dolum,
-                 half_gain=hg, half_frac=hs / 100.0)
+                 half_gain=hg, half_frac=hs / 100.0, tp_bekle=tpb)
     cal = r["calendar"]
     allt = r["trades"] + ([r["acik"]] if r["acik"] else [])
     m = stats(r["equity"], r["trades"], r["acik"], r["exposure"], cap, r)
@@ -797,7 +831,8 @@ def run_api(params: dict) -> dict:
             "score_buy": SCORE_BUY, "score_exit": SCORE_EXIT,
             "score_dip": SCORE_DIP, "score_dip_exit": SCORE_DIP_EXIT,
             "rsi_buy": RSI_BUY, "rsi_exit": RSI_EXIT, "rsi_dip": RSI_DIP,
-            "half_gain": hg, "half_sell": hs, "dip_loss_stop": DIP_LOSS_STOP,
+            "half_gain": hg, "half_sell": hs, "tp_bekle": tpb,
+            "dip_loss_stop": DIP_LOSS_STOP,
             "recovery_days": RECOVERY_DAYS,
             "allow_dip": True, "dip_promote": False, "smooth": SMOOTH_DAYS,
             "weekly_mode": wmode, "zero_cost": (bps == 0),
