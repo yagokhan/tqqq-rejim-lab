@@ -55,6 +55,8 @@ from __future__ import annotations
 
 import io
 import os
+import sys
+import time
 from collections import namedtuple
 
 import numpy as np
@@ -87,6 +89,12 @@ WRSI_LEN = 14
 MALIYET_BPS = 5.0          # "5 bps işlem maliyeti"
 SMOOTH_DAYS = 5            # "son 5 günün ortalaması"
 NAKIT_SERI = "DTB3"        # "3 aylık hazine bonosu"
+
+YAHOO_DENEME = 4        # IP başına hız sınırı: 429 geçici, tekrar dene
+YAHOO_BEKLE = 15.0      # saniye; her denemede katlanır (15/30/60)
+KAYNAKLAR = ("oto", "fmp", "yahoo")
+KAYNAK = "oto"             # varsayılan: FMP; veri gelmezse Yahoo yedeği
+_KULLANILAN: set = set()   # load() sırasında fiilen kullanılan kaynaklar
 
 SIGNAL_SYM = "QQQ"
 TRADE_SYM = "TQQQ"
@@ -164,19 +172,31 @@ def _faktor_kontrol() -> None:
 # =========================================================================
 # VERİ
 # =========================================================================
-def fetch_ohlc(symbol: str, start: str, end: str, apikey=None) -> pd.DataFrame:
+def _fmp_liste(raw: bytes, symbol: str, ne: str) -> list:
+    """FMP yanıtını listeye çevir. Kota/anahtar hatası bir SÖZLÜK olarak gelir;
+    onu "veri boş" diye yutmak kök nedeni log'dan siler — 2026-09-16 kesintisi
+    tam olarak bu yüzden teşhis edilemedi."""
+    import json as _json
+    veri = _json.loads(raw)
+    if isinstance(veri, dict):
+        mesaj = veri.get("Error Message") or veri.get("error") or str(veri)[:200]
+        raise RuntimeError(f"{symbol}: FMP reddetti → {mesaj}")
+    if not isinstance(veri, list) or not veri:
+        raise RuntimeError(f"{symbol}: {ne}")
+    return veri
+
+
+def fetch_ohlc_fmp(symbol: str, start: str, end: str, apikey=None) -> pd.DataFrame:
     """FMP günlük AÇILIŞ + KAPANIŞ. Belge ertesi gün AÇILIŞTAN dolduruyor.
 
     FMP `historical-price-eod/full` bölünme-ayarlı seri verir (TQQQ'nun
     2021-01-21 2:1 bölünmesinde açılış/kapanış sürekli — doğrulandı), yani
     açılış ve kapanış AYNI ölçekte."""
-    import json as _json
     import urllib.parse as _up
     q = _up.urlencode({"symbol": symbol, "from": start, "to": end,
                        "apikey": _api_key(apikey)})
-    raw = _json.loads(_http_get(f"{FMP_BASE}/historical-price-eod/full?{q}", 60))
-    if not isinstance(raw, list) or not raw:
-        raise RuntimeError(f"{symbol}: fiyat verisi boş")
+    raw = _fmp_liste(_http_get(f"{FMP_BASE}/historical-price-eod/full?{q}", 60),
+                     symbol, "fiyat verisi boş")
     df = pd.DataFrame([{"date": pd.Timestamp(b["date"]),
                         "open": float(b["open"]), "close": float(b["close"])}
                        for b in raw]).set_index("date").sort_index()
@@ -185,25 +205,171 @@ def fetch_ohlc(symbol: str, start: str, end: str, apikey=None) -> pd.DataFrame:
     return df
 
 
-def fetch_tr(symbol: str, start: str, end: str, apikey=None) -> pd.Series:
+def fetch_tr_fmp(symbol: str, start: str, end: str, apikey=None) -> pd.Series:
     """FMP temettü-AYARLI kapanış = TOPLAM GETİRİ serisi.
 
     Belge "HYG + temettü" / "QQQE + temettü" diyor. HYG yüksek temettü ödüyor:
     2012-03-27'de ham kapanış 91,21 · temettü-ayarlı 42,46 — ham seriyle EMA200
     kıyaslamak farklı bir faktör olurdu."""
-    import json as _json
     import urllib.parse as _up
     q = _up.urlencode({"symbol": symbol, "from": start, "to": end,
                        "apikey": _api_key(apikey)})
-    raw = _json.loads(_http_get(
-        f"{FMP_BASE}/historical-price-eod/dividend-adjusted?{q}", 90))
-    if not isinstance(raw, list) or not raw:
-        raise RuntimeError(f"{symbol}: temettü-ayarlı seri boş")
+    raw = _fmp_liste(_http_get(
+        f"{FMP_BASE}/historical-price-eod/dividend-adjusted?{q}", 90),
+        symbol, "temettü-ayarlı seri boş")
     s = pd.Series({pd.Timestamp(b["date"]): float(b["adjClose"]) for b in raw})
     s = s.sort_index()
     if not (s > 0).all():
         raise RuntimeError(f"{symbol}: sıfır/negatif toplam getiri var")
     return s
+
+
+# ---- YAHOO YEDEĞİ -------------------------------------------------------
+# Ölçülen parite (2026-09-16, aynı pencere → 2026-08-21, weekly_mode="closed"):
+#   işlem günü 4157/4157 · giriş 34/34 · çıkış 33/33 · yarım satış 8/8
+#   ort. pozisyon 68,61 vs 68,6 · MaxDD −54,97 vs −55,0 · CAGR 45,79 vs 46,80
+# Durum makinesinde tek bir kayma yok; CAGR'daki 1 puan AÇILIŞ baskısı
+# konvansiyonundan geliyor (Yahoo açılışı, en kötü 8 günün hepsinde FMP'nin
+# KENDİ [Düşük,Yüksek] aralığının içinde kaldı — yani veri hatası değil).
+#
+# Yahoo'nun ham OHLC'si bölünme-ayarlı, `adjclose` ise temettü dahil: FMP'nin
+# kullandığı iki ucun tam karşılığı. KRE/GEN kuralları "fiyat > kendi EMA200'ü"
+# olduğu için temettü ayarlamasının SEVİYE farkı (2012-03-27'de 41,44 vs 42,46)
+# sinyali değiştirmez — ölçek-bağımsız; giriş/çıkış sayılarının birebir tutması
+# bunun kanıtı.
+
+def _yahoo_indir(symbol: str, start: str, end: str) -> tuple:
+    """Tek indirme denemesi → (yfinance DataFrame, seans meta sözlüğü).
+
+    NEDEN yfinance: Yahoo'nun v8 chart ucu çerez + crumb oturumu istiyor.
+    2026-09-16'da ölçüldü — AYNI IP'den yfinance 200 dönerken tarayıcı
+    User-Agent'lı ama cookie'siz çıplak istek 60 dakika boyunca kesintisiz
+    429 ("Too Many Requests") döndürdü. Yani bu bir hız sınırı değil, oturum
+    şartı; ve o oturumun kuralları değiştiğinde bakımını yapan yfinance.
+    """
+    import yfinance as yf
+    t = yf.Ticker(symbol)
+    h = t.history(start=start, end=end, auto_adjust=False, actions=False)
+    return h, (t.history_metadata or {})
+
+
+def _yahoo_kapanmis(meta: dict, son_gun) -> bool:
+    """Son bar KAPANMIŞ bir seansa mı ait? (`son_gun`: barın tz'siz TARİHİ)
+
+    Yahoo seans içinde bugünün YARIM barını da döndürür, FMP'nin EOD ucu
+    döndürmez. Yarım bar sinyale girerse karar hiç gerçekleşmemiş bir
+    kapanışla verilir. Sabit 16:00 varsayımı yerine Yahoo'nun KENDİ seans
+    sonu kullanılıyor; yoksa yarım gün kapanışlarında (Şükran ertesi, Noel
+    arifesi, 3 Temmuz) o günün geçerli barı yanlışlıkla atılır.
+    """
+    cp = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+    bas, bit, rmt = cp.get("start"), cp.get("end"), meta.get("regularMarketTime")
+    if bas is None or bit is None or rmt is None:
+        return True                      # bilgi yoksa dokunma
+    off = int(meta.get("gmtoffset") or 0)
+    guncel_gun = pd.Timestamp(bas + off, unit="s").normalize()
+    if pd.Timestamp(son_gun).normalize() < guncel_gun:
+        return True                      # geçmiş seans — kapanmış
+    return rmt >= bit                    # güncel seans: kapanış geçti mi
+
+
+def _yahoo_cerceve(symbol: str, start: str, end: str) -> pd.DataFrame:
+    """Yahoo'dan tz'siz, kapanmamış son barı atılmış çerçeve.
+
+    Geçici hatada katlanan beklemeyle tekrar dener: cron 00:30'da tek
+    denemede pes ederse o gün kaybedilir (`swing2-bar-gecikme-uyari`).
+    """
+    son_hata = None
+    for i in range(YAHOO_DENEME):
+        try:
+            h, meta = _yahoo_indir(symbol, start, end)
+            if h is None or h.empty:
+                raise RuntimeError(f"{symbol}: Yahoo boş çerçeve döndürdü")
+            idx = pd.DatetimeIndex(h.index)
+            idx = (idx.tz_localize(None) if idx.tz is None
+                   else idx.tz_localize(None)).normalize()
+            h = h.copy()
+            h.index = idx
+            h.index.name = "date"
+            if not _yahoo_kapanmis(meta, idx[-1]):
+                h = h.iloc[:-1]
+            if h.empty:
+                raise RuntimeError(
+                    f"{symbol}: Yahoo yalnız kapanmamış bar döndürdü")
+            return h.sort_index()
+        except Exception as e:                       # geçici olabilir
+            son_hata = e
+            if i < YAHOO_DENEME - 1:
+                bekle = YAHOO_BEKLE * 2 ** i
+                print(f"UYARI: {symbol} Yahoo'dan gelmedi ({e}), "
+                      f"{bekle:.0f} sn sonra {i + 2}. deneme", file=sys.stderr)
+                time.sleep(bekle)
+    raise RuntimeError(f"{symbol}: Yahoo {YAHOO_DENEME} denemede de "
+                       f"veri vermedi → {son_hata}")
+
+
+def fetch_ohlc_yahoo(symbol: str, start: str, end: str) -> pd.DataFrame:
+    """Yahoo günlük AÇILIŞ + KAPANIŞ (bölünme-ayarlı) — fetch_ohlc_fmp eşi."""
+    h = _yahoo_cerceve(symbol, start, end)
+    df = pd.DataFrame({"open": h["Open"], "close": h["Close"]}).astype("float64")
+    df = df.dropna()
+    if df.empty:
+        raise RuntimeError(f"{symbol}: Yahoo fiyat verisi boş")
+    if not (df > 0).all().all():
+        raise RuntimeError(f"{symbol}: sıfır/negatif fiyat var")
+    return df
+
+
+def fetch_tr_yahoo(symbol: str, start: str, end: str) -> pd.Series:
+    """Yahoo `Adj Close` = temettü DAHİL toplam getiri — fetch_tr_fmp eşi.
+
+    Seviye FMP'ninkiyle birebir değil (2012-03-27'de 41,44 vs 42,46; iki
+    kaynak geri-ayarlamayı farklı güne demirliyor) ama KRE/GEN kuralları
+    "fiyat > kendi EMA200'ü" olduğu için ÖLÇEK-BAĞIMSIZ: giriş/çıkış
+    sayılarının birebir tutması bunun kanıtı."""
+    h = _yahoo_cerceve(symbol, start, end)
+    s = h["Adj Close"].astype("float64").dropna()
+    if s.empty:
+        raise RuntimeError(f"{symbol}: Yahoo temettü-ayarlı seri boş")
+    if not (s > 0).all():
+        raise RuntimeError(f"{symbol}: sıfır/negatif toplam getiri var")
+    return s
+
+
+# ---- KAYNAK SEÇİCİ ------------------------------------------------------
+def _cek(fmp_ad: str, yahoo_ad: str, symbol: str, start: str, end: str):
+    """KAYNAK'a göre FMP ya da Yahoo. "oto" = FMP, veri gelmezse Yahoo.
+
+    Uçlar globals() üzerinden isimle çağrılıyor ki hem testler hem çağıranlar
+    tek tek uçları yamalayabilsin."""
+    if KAYNAK not in KAYNAKLAR:
+        raise ValueError(f"kaynak '{KAYNAK}' geçersiz; seçenekler: {KAYNAKLAR}")
+    g = globals()
+    if KAYNAK == "yahoo":
+        _KULLANILAN.add("yahoo")
+        return g[yahoo_ad](symbol, start, end)
+    try:
+        d = g[fmp_ad](symbol, start, end)
+        _KULLANILAN.add("fmp")
+        return d
+    except Exception as e:
+        if KAYNAK == "fmp":
+            raise
+        print(f"UYARI: {symbol} FMP'den gelmedi ({e}) → Yahoo yedeğine düşülüyor",
+              file=sys.stderr)
+        d = g[yahoo_ad](symbol, start, end)
+        _KULLANILAN.add("yahoo")
+        return d
+
+
+def fetch_ohlc(symbol: str, start: str, end: str, apikey=None) -> pd.DataFrame:
+    """Günlük açılış+kapanış. Kaynak: KAYNAK ("oto" | "fmp" | "yahoo")."""
+    return _cek("fetch_ohlc_fmp", "fetch_ohlc_yahoo", symbol, start, end)
+
+
+def fetch_tr(symbol: str, start: str, end: str, apikey=None) -> pd.Series:
+    """Temettü dahil toplam getiri. Kaynak: KAYNAK."""
+    return _cek("fetch_tr_fmp", "fetch_tr_yahoo", symbol, start, end)
 
 
 def fetch_fred(series_id: str) -> pd.Series:
@@ -240,6 +406,7 @@ def load(start="2005-01-01", end=None, cache=None) -> dict:
     if cache and os.path.exists(cache):
         return pd.read_pickle(cache)
     fiyat_sym, fred_id = _faktor_serileri_gerekli()
+    _KULLANILAN.clear()
     d = {
         "qqq": fetch_ohlc(SIGNAL_SYM, start, end),
         "tqqq": fetch_ohlc(TRADE_SYM, start, end),
@@ -247,6 +414,10 @@ def load(start="2005-01-01", end=None, cache=None) -> dict:
         "fiyat": {s: fetch_tr(s, start, end) for s in sorted(fiyat_sym)},
         "fred": {s: fetch_fred(s) for s in sorted(fred_id)},
     }
+    # Hangi kaynaktan geldiği pickle'a YAZILIR: yedeğe düşülmüş bir gün
+    # aksi halde önbellekte sessizce kalıcı olur ve kimse fark etmez.
+    d["kaynak"] = ("karma" if len(_KULLANILAN) > 1
+                   else (next(iter(_KULLANILAN)) if _KULLANILAN else KAYNAK))
     if cache:
         os.makedirs(os.path.dirname(cache), exist_ok=True)
         pd.to_pickle(d, cache)
@@ -692,11 +863,36 @@ def buy_hold(price: pd.Series, cal, capital=INITIAL_CAPITAL) -> pd.Series:
 _DATA = {}
 
 
+def _cache_yolu(ek: str = "") -> str:
+    """Önbellek yolu. Sabitlenmiş Yahoo koşusu AYRI dosyaya yazar: canlı cron
+    ve pano `belge5_v1.pkl`i okuyor, elle bir parite koşusu onu ezerse takip
+    edilen defter sessizce kaynak değiştirmiş olur."""
+    ad = ek or "v1"
+    return CACHE_FILE.format(ek=ad + "_yahoo" if KAYNAK == "yahoo" else ad)
+
+
 def _data(ek=""):
-    """Süreç içinde bir kez yükle, diske de yaz."""
-    if ek not in _DATA:
-        _DATA[ek] = load(cache=CACHE_FILE.format(ek=ek or "v1"))
-    return _DATA[ek]
+    """Süreç içinde bir kez yükle, diske de yaz.
+
+    Bellek anahtarı dosyanın MTIME'ıdır, yalnız varlığı değil: cron gece
+    yeni pickle yazınca uzun ömürlü süreç (pano sunucusu) bir sonraki
+    istekte diski yeniden okur. Yoksa sunucu ayakta kaldığı sürece açılışta
+    yüklediği barla kalır ve pano günlük K/Z'yi bayat gösterir.
+    """
+    yol = _cache_yolu(ek)
+
+    def _damga():
+        try:
+            return os.path.getmtime(yol)
+        except OSError:
+            return None
+
+    damga = _damga()
+    tutulan = _DATA.get(ek)
+    if tutulan is None or tutulan[0] != damga:
+        veri = load(cache=yol)
+        _DATA[ek] = (_damga(), veri)    # load() dosyayı yeni yazmış olabilir
+    return _DATA[ek][1]
 
 
 def kos(start=None, end=None, capital=INITIAL_CAPITAL, **kw):
@@ -946,11 +1142,18 @@ def dogrula(weekly_mode="closed", **kw) -> dict:
     return {"gecen": gecen, "toplam": len(satirlar), "yon": yon, "metrics": m}
 
 
-if __name__ == "__main__":
+def _cli_parser():
     import argparse
     ap = argparse.ArgumentParser(description="🧾 Belge-5")
     ap.add_argument("--wmode", default="closed", choices=["closed", "developing"])
     ap.add_argument("--dolum", default="acilis", choices=["acilis", "kapanis"])
     ap.add_argument("--bps", type=float, default=MALIYET_BPS)
-    a = ap.parse_args()
+    ap.add_argument("--kaynak", default="oto", choices=list(KAYNAKLAR),
+                    help="veri kaynağı: oto = FMP, gelmezse Yahoo (varsayılan)")
+    return ap
+
+
+if __name__ == "__main__":
+    a = _cli_parser().parse_args()
+    KAYNAK = a.kaynak
     dogrula(weekly_mode=a.wmode, dolum=a.dolum, maliyet_bps=a.bps)

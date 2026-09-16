@@ -117,6 +117,50 @@ python3 belge_lab.py --wmode closed        # 🧾 Belge-5 + belge doğrulaması
 
 Veri: fiyatlar **FMP**, makro/faiz serileri **FRED** (anahtar gerekmez).
 
+### Belge-5'te veri kaynağı yedeği
+
+Belge-5'in FMP'ye bağımlılığı yalnız dört seri: QQQ/TQQQ açılış-kapanış ve
+HYG/QQQE temettü dahil kapanış. FMP kotası dolduğunda (16 Eylül 2026) cron
+düştüğü için **Yahoo Finance yedeği** eklendi:
+
+```bash
+python3 belge_lab.py                       # oto: FMP, gelmezse Yahoo (varsayılan)
+python3 belge_lab.py --kaynak fmp          # yalnız FMP (yedeğe düşmez)
+python3 belge_lab.py --kaynak yahoo        # yalnız Yahoo (AYRI önbelleğe yazar)
+```
+
+Ölçülen parite — aynı pencere (→ 2026-08-21), `--wmode closed`:
+
+| ölçüt | FMP | Yahoo |
+|---|---:|---:|
+| işlem günü | 4157 | 4157 |
+| giriş · çıkış | 34 · 33 | 34 · 33 |
+| yarım satış | 8 | 8 |
+| ort. pozisyon | %68,6 | %68,61 |
+| MaxDD | −%55,0 | −%54,97 |
+| CAGR | %46,8 | %45,79 |
+
+Durum makinesinde tek kayma yok; CAGR'daki 1 puan **açılış baskısı
+konvansiyonundan** (Yahoo'nun açılışı, en kötü 8 günün hepsinde FMP'nin kendi
+[Düşük, Yüksek] aralığının içinde kaldı — veri hatası değil). Canlı takip
+penceresinde (26 Mart → 14 Eylül 2026) iki kaynağın equity'si **$18.858,7628 vs
+$18.858,7621** — pratikte ayırt edilemez.
+
+Yahoo yedeğine düşülen koşu `stderr`'e uyarı yazar ve kullanılan kaynak
+önbelleğe `kaynak` alanı olarak işlenir.
+
+**Bağımlılık: `yfinance`.** Yahoo'nun v8 chart ucu çerez + crumb oturumu
+istiyor; 16 Eylül 2026'da ölçüldü — aynı IP'den yfinance 200 dönerken tarayıcı
+User-Agent'lı ama cookie'siz çıplak istek 60 dakika boyunca kesintisiz 429
+döndürdü. Yani bu bir hız sınırı değil, oturum şartı. O oturumun kurallarını
+bakımlı tutan yfinance olduğu için indirme oradan geçiyor
+(`belge_lab._yahoo_indir`). Geçici hatada 4 deneme, katlanan beklemeyle.
+
+Yahoo seans içinde bugünün **yarım barını** da döndürür (FMP'nin EOD ucu
+döndürmez); kapanmamış son bar atılıyor. Sabit 16:00 varsayımı yerine Yahoo'nun
+kendi seans sonu okunuyor, yoksa yarım gün kapanışlarında (Şükran ertesi, Noel
+arifesi, 3 Temmuz) geçerli bar atılırdı.
+
 ## Günlük kâğıt takibi (Telegram)
 
 `paper_takip.py` seçili yöntemi 1 Haziran 2026'dan bugüne koşturur, defteri

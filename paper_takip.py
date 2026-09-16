@@ -127,14 +127,31 @@ def tg_gonder(metin):
 
 # ---------------------------------------------------------------- veri
 def veri_yukle(yenile=True):
-    """Günlük tazelik: önbellek dosyası bugünden eskiyse silinir."""
-    cache = B.CACHE_FILE.format(ek="v1")
-    if yenile and os.path.exists(cache):
-        yas = date.fromtimestamp(os.path.getmtime(cache))
-        if yas < date.today():
-            os.remove(cache)
-            B._DATA.clear()
-    return B._data()
+    """Günlük tazelik: önbellek bugünden eskiyse yeniden indirilir.
+
+    ÖNCE SİLME — YANA AL. 2026-09-16'da FMP kotası dolunca burası önbelleği
+    silip indirmeye gitti, indirme patladı ve geriye hiçbir şey kalmadı;
+    pano `{"error": "QQQ: fiyat verisi boş"}` döndü. Bayat bir bar, veri
+    yokluğundan iyidir: indirme başarısızsa dünkü önbellek geri konur.
+    """
+    cache = B._cache_yolu()
+    if not (yenile and os.path.exists(cache)):
+        return B._data()
+    if date.fromtimestamp(os.path.getmtime(cache)) >= date.today():
+        return B._data()
+
+    yedek = cache + ".yedek"
+    os.replace(cache, yedek)
+    B._DATA.clear()
+    try:
+        d = B._data()
+    except Exception:
+        os.replace(yedek, cache)          # tazeleme patladı → dünküyle devam
+        B._DATA.clear()
+        raise
+    if os.path.exists(yedek):
+        os.remove(yedek)
+    return d
 
 
 def kos(bitis=None, yenile=True, bas=None):

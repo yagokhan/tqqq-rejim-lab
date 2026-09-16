@@ -5,6 +5,8 @@ Belge-5'in varlık sebebi dış bir belgeye BİREBİR sadakat. Bu yüzden testle
 ertesi gün açılış dolumu · maliyet · nakit faizi · HESAPLANABİLİR payda ·
 5 gün yumuşatma · birim çevrimi.
 """
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -333,3 +335,244 @@ def test_tp_bekle_hemen_geri_girisi_engeller():
 def test_tp_bekle_gecersiz_deger():
     with pytest.raises(ValueError):
         B.run_api({"tp_bekle": "saçma"})
+
+
+def test_onbellek_dosyasi_yenilenince_bellek_de_yenilenir(tmp_path, monkeypatch):
+    """Uzun ömürlü süreç (pano sunucusu) gece tazelenen pickle'ı görmeli.
+
+    Cron her gece yeni önbellek yazıyor; sunucu süreç-içi belleğinde eski
+    veriyle kalırsa pano günlerce bir bar geride kalır ve günlük K/Z bayat
+    gösterilir. Anahtar dosyanın mtime'ı olmalı, yalnız varlığı değil.
+    """
+    import os
+    yol = str(tmp_path / "belge5_{ek}.pkl")
+    monkeypatch.setattr(B, "CACHE_FILE", yol)
+    monkeypatch.setattr(B, "_DATA", {})
+
+    eski = {"qqq": ohlc([1, 2, 3]), "isaret": "eski"}
+    pd.to_pickle(eski, yol.format(ek="v1"))
+    assert B._data()["isaret"] == "eski"
+
+    yeni = {"qqq": ohlc([1, 2, 3, 4]), "isaret": "yeni"}
+    pd.to_pickle(yeni, yol.format(ek="v1"))
+    os.utime(yol.format(ek="v1"), (0, 0))       # mtime'ı kesin farklı yap
+    assert B._data()["isaret"] == "yeni", "süreç-içi bellek bayat kaldı"
+
+
+# =========================================================================
+# VERİ KAYNAĞI — FMP varsayılan, veri gelmezse Yahoo Finance
+# =========================================================================
+# Belge-5'in FMP'ye bağımlılığı yalnız dört seri (QQQ/TQQQ açılış-kapanış,
+# HYG/QQQE toplam getiri); geri kalan her şey FRED'den geliyor. FMP kotası
+# dolunca (2026-09-16) önbellek silinip pano düştüğü için Yahoo yedeği eklendi.
+
+SEANS_BAS = 1789565400          # 2026-09-16 09:30 ET
+SEANS_BIT = 1789588800          # 2026-09-16 16:00 ET
+OFFSET = -14400
+
+
+def ymeta(rmt=SEANS_BIT, bas=SEANS_BAS, bit=SEANS_BIT, off=OFFSET):
+    return {"gmtoffset": off, "regularMarketTime": rmt,
+            "currentTradingPeriod": {"regular": {"start": bas, "end": bit}}}
+
+
+def ydf(gunler=("2026-09-14", "2026-09-15", "2026-09-16"),
+        opens=(10.0, 11.0, 12.0), closes=(11.0, 12.0, 13.0),
+        adj=(5.5, 6.0, 6.5)):
+    """yfinance `history()` çıktısı: tz-farkındalı indeks, BÜYÜK harf sütunlar."""
+    idx = pd.to_datetime(list(gunler)).tz_localize("America/New_York")
+    return pd.DataFrame({"Open": list(opens), "Close": list(closes),
+                         "Adj Close": list(adj)}, index=idx)
+
+
+def test_yahoo_ohlc_acilis_ve_kapanis_dondurur(monkeypatch):
+    monkeypatch.setattr(B, "_yahoo_indir", lambda s, a, b: (ydf(), ymeta()))
+    df = B.fetch_ohlc_yahoo("QQQ", "2026-09-01", "2026-09-17")
+    assert list(df.columns) == ["open", "close"]
+    assert df["open"].tolist() == [10.0, 11.0, 12.0]
+    assert df["close"].tolist() == [11.0, 12.0, 13.0]
+    assert df.index.tz is None, "indeks tz-naive olmalı (FMP ile aynı)"
+    assert str(df.index[-1].date()) == "2026-09-16"
+
+
+def test_yahoo_toplam_getiri_adjclose_kullanir(monkeypatch):
+    """KRE/GEN 'temettü dahil' istiyor: ham kapanış DEĞİL, Adj Close."""
+    monkeypatch.setattr(B, "_yahoo_indir", lambda s, a, b: (ydf(), ymeta()))
+    assert B.fetch_tr_yahoo("HYG", "2026-09-01", "2026-09-17").tolist() == [5.5, 6.0, 6.5]
+
+
+def test_yahoo_tamamlanmamis_son_bar_atilir(monkeypatch):
+    """Seans içinde Yahoo bugünün YARIM barını da döndürür; FMP'nin EOD ucu
+    döndürmez. Yarım bar sinyale girerse karar gerçekleşmemiş kapanışla verilir."""
+    monkeypatch.setattr(B, "_yahoo_indir",
+                        lambda s, a, b: (ydf(), ymeta(rmt=SEANS_BAS + 7200)))
+    df = B.fetch_ohlc_yahoo("QQQ", "2026-09-01", "2026-09-17")
+    assert len(df) == 2, "kapanmamış seansın barı atılmalıydı"
+    assert str(df.index[-1].date()) == "2026-09-15"
+
+
+def test_yahoo_kapanmis_son_bar_korunur(monkeypatch):
+    monkeypatch.setattr(B, "_yahoo_indir",
+                        lambda s, a, b: (ydf(), ymeta(rmt=SEANS_BIT)))
+    assert len(B.fetch_ohlc_yahoo("QQQ", "2026-09-01", "2026-09-17")) == 3
+
+
+def test_yahoo_yarim_gun_kapanisinda_gecerli_bar_atilmaz(monkeypatch):
+    """Şükran ertesi / Noel arifesi 13:00 ET kapanır. Sabit 16:00 varsayımı
+    o günün geçerli barını atardı; Yahoo'nun kendi seans sonu kullanılıyor."""
+    yarim = SEANS_BAS + 12600          # 13:00 ET
+    monkeypatch.setattr(B, "_yahoo_indir",
+                        lambda s, a, b: (ydf(), ymeta(rmt=yarim, bit=yarim)))
+    assert len(B.fetch_ohlc_yahoo("QQQ", "2026-09-01", "2026-09-17")) == 3
+
+
+def test_yahoo_seans_oncesi_dunku_bar_korunur(monkeypatch):
+    """Cron 00:30 TR = seans öncesi: son bar dünkü kapanmış seans."""
+    monkeypatch.setattr(B, "_yahoo_indir", lambda s, a, b: (
+        ydf(gunler=("2026-09-11", "2026-09-14", "2026-09-15"),
+            adj=(5.0, 5.5, 6.0)), ymeta(rmt=SEANS_BAS - 86400 + 23400)))
+    assert len(B.fetch_ohlc_yahoo("QQQ", "2026-09-01", "2026-09-17")) == 3
+
+
+def test_yahoo_bos_sonuc_anlasilir_hata_verir(monkeypatch):
+    monkeypatch.setattr(B, "_yahoo_indir",
+                        lambda s, a, b: (pd.DataFrame(), ymeta()))
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError, match="(?i)yahoo"):
+        B.fetch_ohlc_yahoo("QQQ", "2026-09-01", "2026-09-17")
+
+
+def test_yahoo_cerez_oturumlu_uctan_gecer(monkeypatch):
+    """Yahoo'nun v8 chart ucu çerez+crumb oturumu istiyor: 2026-09-16'da aynı
+    IP'den yfinance 200, cookie'siz çıplak istek 60 dakika boyunca 429 döndü.
+    Bu yüzden indirme genel `_http_get`ten GEÇMEMELİ."""
+    def patla(*a, **k):
+        raise AssertionError("Yahoo isteği çıplak _http_get'ten geçti")
+    monkeypatch.setattr(B, "_http_get", patla)
+    monkeypatch.setattr(B, "_yahoo_indir", lambda s, a, b: (ydf(), ymeta()))
+    assert len(B.fetch_ohlc_yahoo("QQQ", "2026-09-01", "2026-09-17")) == 3
+
+
+def test_yahoo_gecici_hatada_tekrar_dener(monkeypatch):
+    """Cron 00:30'da tek denemede pes ederse gün kaybedilir —
+    `swing2-bar-gecikme-uyari` dersi: sessiz atlama yerine tekrar dene."""
+    cagri = {"n": 0}
+
+    def sahte(sym, a, b):
+        cagri["n"] += 1
+        if cagri["n"] < 3:
+            raise RuntimeError("geçici ağ hatası")
+        return ydf(), ymeta()
+
+    monkeypatch.setattr(B, "_yahoo_indir", sahte)
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    assert len(B.fetch_ohlc_yahoo("QQQ", "2026-09-01", "2026-09-17")) == 3
+    assert cagri["n"] == 3, "geçici hatadan sonra yeniden denenmedi"
+
+
+def test_yahoo_denemeler_tukenince_son_hatayi_soyler(monkeypatch):
+    def patla(sym, a, b):
+        raise RuntimeError("Too Many Requests")
+
+    monkeypatch.setattr(B, "_yahoo_indir", patla)
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError, match="Too Many Requests"):
+        B.fetch_ohlc_yahoo("QQQ", "2026-09-01", "2026-09-17")
+
+
+def _cagri_sayaci(monkeypatch, fmp_patlat):
+    cagri = {"fmp": 0, "yahoo": 0}
+
+    def sahte_fmp(sym, start, end, apikey=None):
+        cagri["fmp"] += 1
+        if fmp_patlat:
+            raise RuntimeError(f"{sym}: fiyat verisi boş")
+        return ohlc([1, 2, 3])
+
+    def sahte_yahoo(sym, start, end):
+        cagri["yahoo"] += 1
+        return ohlc([9, 9, 9])
+
+    monkeypatch.setattr(B, "fetch_ohlc_fmp", sahte_fmp)
+    monkeypatch.setattr(B, "fetch_ohlc_yahoo", sahte_yahoo)
+    return cagri
+
+
+def test_kaynak_oto_fmp_dusunce_yahooya_duser(monkeypatch):
+    monkeypatch.setattr(B, "KAYNAK", "oto")
+    c = _cagri_sayaci(monkeypatch, fmp_patlat=True)
+    df = B.fetch_ohlc("QQQ", "2023-01-01", "2023-02-01")
+    assert c == {"fmp": 1, "yahoo": 1}
+    assert df["close"].tolist() == [9.0, 9.0, 9.0], "Yahoo verisi dönmeliydi"
+
+
+def test_kaynak_oto_fmp_calisirken_yahooya_gitmez(monkeypatch):
+    monkeypatch.setattr(B, "KAYNAK", "oto")
+    c = _cagri_sayaci(monkeypatch, fmp_patlat=False)
+    df = B.fetch_ohlc("QQQ", "2023-01-01", "2023-02-01")
+    assert c == {"fmp": 1, "yahoo": 0}
+    assert df["close"].tolist() == [1.0, 2.0, 3.0]
+
+
+def test_kaynak_fmp_sabitlenince_yahooya_dusmez(monkeypatch):
+    """Parite ölçümü yaparken yedeğe sessizce düşmek sonucu kirletir."""
+    monkeypatch.setattr(B, "KAYNAK", "fmp")
+    c = _cagri_sayaci(monkeypatch, fmp_patlat=True)
+    with pytest.raises(RuntimeError):
+        B.fetch_ohlc("QQQ", "2023-01-01", "2023-02-01")
+    assert c["yahoo"] == 0, "sabitlenmiş kaynakta yedek çalışmamalı"
+
+
+def test_kaynak_yahoo_sabitlenince_fmp_hic_cagrilmaz(monkeypatch):
+    monkeypatch.setattr(B, "KAYNAK", "yahoo")
+    c = _cagri_sayaci(monkeypatch, fmp_patlat=False)
+    B.fetch_ohlc("QQQ", "2023-01-01", "2023-02-01")
+    assert c == {"fmp": 0, "yahoo": 1}
+
+
+def test_gecersiz_kaynak_reddedilir(monkeypatch):
+    monkeypatch.setattr(B, "KAYNAK", "saçma")
+    with pytest.raises(ValueError):
+        B.fetch_ohlc("QQQ", "2023-01-01", "2023-02-01")
+
+
+def test_fmp_kota_hatasi_bos_veri_diye_maskelenmez(monkeypatch):
+    """2026-09-16: kota dolunca FMP {"Error Message": "Limit Reach"} döndü,
+    kod bunu 'fiyat verisi boş' diye yuttu; log'da kök neden görünmedi."""
+    monkeypatch.setattr(B, "_http_get", lambda u, t=30: json.dumps(
+        {"Error Message": "Limit Reach . Please upgrade your plan"}).encode())
+    with pytest.raises(RuntimeError, match="(?i)limit reach"):
+        B.fetch_ohlc_fmp("QQQ", "2023-01-01", "2023-02-01")
+
+
+def test_load_kullanilan_kaynagi_kaydeder(monkeypatch):
+    """Önbellekteki pickle hangi kaynaktan geldiğini söylemeli; yoksa yedeğe
+    düşülmüş bir gün sessizce kalıcı olur."""
+    monkeypatch.setattr(B, "KAYNAK", "yahoo")
+    monkeypatch.setattr(B, "fetch_ohlc_yahoo", lambda s, a, b: ohlc([1, 2, 3]))
+    monkeypatch.setattr(B, "fetch_tr_yahoo", lambda s, a, b: seri([1, 2, 3]))
+    monkeypatch.setattr(B, "fetch_nakit_faiz", lambda: seri([5, 5, 5]))
+    monkeypatch.setattr(B, "fetch_fred", lambda s: seri([1, 2, 3]))
+    d = B.load(start="2020-01-01", end="2020-01-03")
+    assert d["kaynak"] == "yahoo"
+
+
+def test_yahoo_sabitlenince_canli_onbellek_kirlenmez(tmp_path, monkeypatch):
+    """Elle `--kaynak yahoo` koşan biri canlı FMP önbelleğinin üstüne yazmamalı:
+    cron aynı dosyayı okuyor, takip edilen defter sessizce kaynak değiştirir."""
+    yol = str(tmp_path / "belge5_{ek}.pkl")
+    monkeypatch.setattr(B, "CACHE_FILE", yol)
+    monkeypatch.setattr(B, "KAYNAK", "oto")
+    canli = B._cache_yolu()
+    assert canli == yol.format(ek="v1"), "varsayılan yol değişmemeli"
+    monkeypatch.setattr(B, "KAYNAK", "yahoo")
+    assert B._cache_yolu() != canli, "sabit yahoo koşusu canlı önbelleği ezdi"
+
+
+def test_cli_kaynak_secenegi_kaynaklari_sunar():
+    ap = B._cli_parser()
+    a = ap.parse_args(["--kaynak", "yahoo"])
+    assert a.kaynak == "yahoo"
+    assert ap.parse_args([]).kaynak == "oto", "varsayılan FMP-önce olmalı"
+    with pytest.raises(SystemExit):
+        ap.parse_args(["--kaynak", "saçma"])
