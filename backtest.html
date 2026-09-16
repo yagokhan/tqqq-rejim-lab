@@ -73,7 +73,7 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
     </div>
     <div class="muted" style="font-size:12px;text-align:right;">
       
-      Qulla-21'den ayrı bir yöntem.<br><a id="qulla-link" href="#" title="Qulla-21 kâğıt-trade panosu — aynı makinede :8061. Bu pano ile ilgisi yok, ayrı defter ayrı yöntem.">Qulla-21 panosu ↗</a>
+      Qulla-21'den ayrı bir yöntem.<br><a id="qulla-link" href="#" title="Qulla-21 kâğıt-trade panosu — aynı makinede :8061. Bu pano ile ilgisi yok, ayrı defter ayrı yöntem.">Qulla-21 panosu ↗</a><br><a id="rota3-link" href="#" title="🧭 Rota-3 · Sektör Rotasyon Lab — aynı makinede :8072. Qulla-21 havuzu + 5 faktörlü makro şalter + sektörel odak (AI/bulut/enerji). Ayrı klasör, ayrı veri, ayrı pano.">🧭 Rota-3 · Sektör Rotasyon Lab ↗</a>
     </div>
   </div>
 
@@ -685,6 +685,11 @@ function renderPaperChart(){
 (function(){
   const a = $('qulla-link');
   if(a) a.href = location.protocol + '//' + location.hostname + ':8061/';
+  // 🧭 Rota-3 · Sektör Rotasyon Lab — kendi klasöründe, kendi sunucusunda :8072.
+  // Bu panonun yöntemleriyle ilgisi yok: ayrı evren (hisse havuzu, TQQQ değil),
+  // ayrı veri, ayrı defter. Sadece link.
+  const r = $('rota3-link');
+  if(r){ r.href = location.protocol + '//' + location.hostname + ':8072/'; r.target = '_blank'; }
 })();
 // script body sonunda çalışıyorsa DOMContentLoaded ÇOKTAN geçmiş olabilir → doğrudan çağır
 if(document.readyState === 'loading'){
