@@ -557,22 +557,28 @@ def test_load_kullanilan_kaynagi_kaydeder(monkeypatch):
     assert d["kaynak"] == "yahoo"
 
 
-def test_yahoo_sabitlenince_canli_onbellek_kirlenmez(tmp_path, monkeypatch):
-    """Elle `--kaynak yahoo` koşan biri canlı FMP önbelleğinin üstüne yazmamalı:
-    cron aynı dosyayı okuyor, takip edilen defter sessizce kaynak değiştirir."""
+def test_fmp_sabitlenince_canli_onbellek_kirlenmez(tmp_path, monkeypatch):
+    """2026-10-15'ten canlı kaynak Yahoo. Elle `--kaynak fmp`/`oto` koşan biri
+    canlı önbelleğin üstüne yazmamalı: cron aynı dosyayı okuyor, takip edilen
+    defter sessizce kaynak değiştirir."""
     yol = str(tmp_path / "belge5_{ek}.pkl")
     monkeypatch.setattr(B, "CACHE_FILE", yol)
-    monkeypatch.setattr(B, "KAYNAK", "oto")
-    canli = B._cache_yolu()
-    assert canli == yol.format(ek="v1"), "varsayılan yol değişmemeli"
     monkeypatch.setattr(B, "KAYNAK", "yahoo")
-    assert B._cache_yolu() != canli, "sabit yahoo koşusu canlı önbelleği ezdi"
+    canli = B._cache_yolu()
+    assert canli == yol.format(ek="v1"), "canlı yol değişmemeli"
+    for k in ("fmp", "oto"):
+        monkeypatch.setattr(B, "KAYNAK", k)
+        assert B._cache_yolu() != canli, f"sabit {k} koşusu canlı önbelleği ezdi"
+
+
+def test_varsayilan_kaynak_yahoo():
+    assert B.KAYNAK == "yahoo"
 
 
 def test_cli_kaynak_secenegi_kaynaklari_sunar():
     ap = B._cli_parser()
     a = ap.parse_args(["--kaynak", "yahoo"])
     assert a.kaynak == "yahoo"
-    assert ap.parse_args([]).kaynak == "oto", "varsayılan FMP-önce olmalı"
+    assert ap.parse_args([]).kaynak == "yahoo", "varsayılan Yahoo olmalı"
     with pytest.raises(SystemExit):
         ap.parse_args(["--kaynak", "saçma"])

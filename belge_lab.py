@@ -93,7 +93,7 @@ NAKIT_SERI = "DTB3"        # "3 aylık hazine bonosu"
 YAHOO_DENEME = 4        # IP başına hız sınırı: 429 geçici, tekrar dene
 YAHOO_BEKLE = 15.0      # saniye; her denemede katlanır (15/30/60)
 KAYNAKLAR = ("oto", "fmp", "yahoo")
-KAYNAK = "oto"             # varsayılan: FMP; veri gelmezse Yahoo yedeği
+KAYNAK = "yahoo"           # canlı kaynak (2026-10-15: FMP kotası kalıcı dolu); "oto" = FMP, gelmezse Yahoo
 _KULLANILAN: set = set()   # load() sırasında fiilen kullanılan kaynaklar
 
 SIGNAL_SYM = "QQQ"
@@ -864,11 +864,11 @@ _DATA = {}
 
 
 def _cache_yolu(ek: str = "") -> str:
-    """Önbellek yolu. Sabitlenmiş Yahoo koşusu AYRI dosyaya yazar: canlı cron
-    ve pano `belge5_v1.pkl`i okuyor, elle bir parite koşusu onu ezerse takip
-    edilen defter sessizce kaynak değiştirmiş olur."""
+    """Önbellek yolu. Canlı kaynak Yahoo → `belge5_v1.pkl`; elle bir `fmp`/`oto`
+    koşusu AYRI dosyaya yazar: canlı cron ve pano `belge5_v1.pkl`i okuyor, bir
+    parite koşusu onu ezerse takip edilen defter sessizce kaynak değiştirir."""
     ad = ek or "v1"
-    return CACHE_FILE.format(ek=ad + "_yahoo" if KAYNAK == "yahoo" else ad)
+    return CACHE_FILE.format(ek=ad if KAYNAK == "yahoo" else f"{ad}_{KAYNAK}")
 
 
 def _data(ek=""):
@@ -1148,8 +1148,8 @@ def _cli_parser():
     ap.add_argument("--wmode", default="closed", choices=["closed", "developing"])
     ap.add_argument("--dolum", default="acilis", choices=["acilis", "kapanis"])
     ap.add_argument("--bps", type=float, default=MALIYET_BPS)
-    ap.add_argument("--kaynak", default="oto", choices=list(KAYNAKLAR),
-                    help="veri kaynağı: oto = FMP, gelmezse Yahoo (varsayılan)")
+    ap.add_argument("--kaynak", default="yahoo", choices=list(KAYNAKLAR),
+                    help="veri kaynağı: yahoo (varsayılan) · fmp · oto = FMP, gelmezse Yahoo")
     return ap
 
 
