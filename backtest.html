@@ -122,6 +122,21 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
 
     <div class="card" title="Kuralların bugünkü değerleri. Eşikler motordan okunur; pano ile Telegram mesajı ayrışamaz."><div class="kicker" style="margin-bottom:8px;">Sinyaller</div><div id="pp-sinyal"></div></div>
 
+    <div class="card" title="Her ayın getirisi; TQQQ ve QQQ al-tut ile yan yana. Günlük portföy değerinden hesaplanır (pano ile Telegram aynı eğriyi kullanır).">
+      <div class="kicker" style="margin-bottom:8px;">Aylık getiri</div>
+      <div class="scroll"><table id="pp-aylik" style="font-size:12px;"></table></div>
+    </div>
+
+    <div class="card" title="Son 10 işlem gününün portföy değeri, günlük kâr/zararı ve o günkü sinyaller.">
+      <div class="kicker" style="margin-bottom:8px;">Son 10 gün</div>
+      <div class="scroll"><table id="pp-son10" style="font-size:12px;"></table></div>
+    </div>
+
+    <div class="card" title="Defter borsa takvimine göre tam mı, veri nereden geliyor, Telegram raporları gitti mi.">
+      <div class="kicker" style="margin-bottom:8px;">Veri sağlığı &amp; raporlar</div>
+      <div id="pp-saglik"></div>
+    </div>
+
     <div class="card" title="Kâğıt defterindeki işlemler. Satıra tıkla → mum grafiği."><div class="kicker" style="margin-bottom:8px;">İşlem defteri (<span id="pp-trade-n">0</span>)</div><div class="scroll"><table id="pp-trades"></table></div></div>
 
     <div id="pp-grafik-yuva"></div>
@@ -636,8 +651,101 @@ function renderPaper(d){
       + `<td><span class="pill ${t.pnl>=0?'g':'r'}">${t.outcome}</span></td></tr>`).join('')
     + '</tbody>';
 
+  try{ renderPaperDurum(d); }catch(err){ showErr('durum kartları çizilemedi: '+err.message); }
   try{ renderPaperChart(); }catch(err){ showErr('kâğıt eğrisi çizilemedi: '+err.message); }
   try{ renderPaperSkor(); }catch(err){ showErr('skor grafiği çizilemedi: '+err.message); }
+}
+
+// ── aylık · son 10 gün · veri sağlığı ──
+// Aylık ve günlük tablolar d.equity'den (pano eğrisiyle aynı seri) türetilir;
+// sağlık ve rapor durumu sunucudan (paper_takip.veri_sagligi / rapor_durumu).
+function renderPaperDurum(d){
+  const eq = d.equity || [];
+  const cls = x => x>=0 ? 'pos' : 'neg';
+  const AY = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
+  // ay sonu değerleri; ilk ayın tabanı başlangıç değeri
+  const aylar = [];
+  let onceki = eq.length ? eq[0] : null;
+  eq.forEach((r, i) => {
+    const son = i === eq.length - 1 || eq[i+1].date.slice(0,7) !== r.date.slice(0,7);
+    if(son){
+      const gun = eq.filter(x => x.date.slice(0,7) === r.date.slice(0,7)).length;
+      aylar.push({ay: r.date.slice(0,7), gun, eq: r.equity,
+                  p: (r.equity/onceki.equity - 1)*100,
+                  t: (r.tqqq/onceki.tqqq - 1)*100, q: (r.qqq/onceki.qqq - 1)*100});
+      onceki = r;
+    }
+  });
+  const ayAd = a => AY[+a.slice(5,7)-1] + ' ' + a.slice(0,4);
+  $('pp-aylik').innerHTML = '<thead><tr><th>Ay</th><th>Gün</th><th>Ay sonu</th>'
+    + '<th>Belge-5</th><th>TQQQ</th><th>QQQ</th></tr></thead><tbody>'
+    + aylar.map(a => `<tr><td>${ayAd(a.ay)}</td><td class="muted">${a.gun}</td>`
+      + `<td class="mono">$${F(a.eq,0)}</td>`
+      + `<td class="mono ${cls(a.p)}"><b>${Fp(a.p,1)}</b></td>`
+      + `<td class="mono ${cls(a.t)}">${Fp(a.t,1)}</td>`
+      + `<td class="mono ${cls(a.q)}">${Fp(a.q,1)}</td></tr>`).join('')
+    + '</tbody>';
+
+  const son10 = eq.slice(-11);
+  const satirlar = [];
+  for(let i = son10.length - 1; i >= 1; i--){
+    const r = son10[i], o = son10[i-1], g = r.equity - o.equity;
+    satirlar.push(`<tr><td>${r.date}</td><td class="mono">$${F(r.equity,0)}</td>`
+      + `<td class="mono ${cls(g)}">${g>=0?'+':'−'}$${F(Math.abs(g),0)}</td>`
+      + `<td class="mono ${cls(g)}">${Fp((r.equity/o.equity-1)*100,2)}</td>`
+      + `<td class="mono">${r.skor==null?'—':'%'+F(r.skor,0)}</td>`
+      + `<td class="mono">${r.wrsi==null?'—':F(r.wrsi,1)}</td></tr>`);
+  }
+  $('pp-son10').innerHTML = '<thead><tr><th>Tarih</th><th>Portföy</th><th>K/Z</th><th>%</th>'
+    + '<th title="Rejim skoru (5 faktör, 5 gün yumuşatılmış)">Skor</th><th title="Haftalık RSI">RSI</th></tr></thead><tbody>'
+    + satirlar.join('') + '</tbody>';
+
+  // veri sağlığı
+  const sg = d.saglik, rp = d.raporlar;
+  const ok = (b, iyi, kotu) => b ? `<span class="pos">✅ ${iyi}</span>` : `<span class="neg">⚠️ ${kotu}</span>`;
+  let h = '';
+  if(sg){
+    const tam = !sg.eksik.length && !sg.fazla.length;
+    const h5 = sg.hesaplanabilir || {};
+    const hepsi5 = Object.keys(h5).length === 1 && h5['5'] != null;
+    h += `<div class="mono" style="font-size:13px;line-height:1.9;">`
+      + `İşlem günleri: ${ok(tam, `${sg.defterde} / ${sg.beklenen} — borsa takvimine göre eksik gün yok`,
+            `${sg.defterde} / ${sg.beklenen} — eksik: ${sg.eksik.join(', ')||'—'} · fazla: ${sg.fazla.join(', ')||'—'}`)}<br>`
+      + `Rejim faktörleri: ${ok(hepsi5, 'her gün 5/5 hesaplanabilir',
+            'hesaplanabilir dağılımı ' + JSON.stringify(h5))}<br>`
+      + `Fiyat kaynağı: <b>${sg.kaynak || '—'}</b></div>`
+      + '<table style="font-size:12px;margin-top:6px;"><thead><tr><th>Seri</th><th>Tür</th><th>Son gözlem</th>'
+      + '<th>Gecikme</th></tr></thead><tbody>'
+      + sg.seriler.map(x => {
+          const gec = x.son ? Math.round((new Date(d.son_bar) - new Date(x.son))/86400000) : null;
+          return `<tr><td>${x.ad}</td><td class="muted">${x.tur}</td><td class="mono">${x.son||'—'}</td>`
+            + `<td class="mono ${gec>10?'neg':'muted'}">${gec==null?'—':(gec<=0?'güncel':gec+' gün')}</td></tr>`;
+        }).join('')
+      + '</tbody></table>'
+      + `<div class="muted" style="font-size:11px;margin-top:4px;">FRED serileri yayın takvimiyle gelir `
+      + `(Fed bilançosu haftalık, dolar endeksi haftalık toplu) — birkaç günlük gecikme normaldir; 10 günü aşan kırmızı yanar.</div>`;
+  }
+  if(rp){
+    h += `<div class="kicker" style="margin:14px 0 6px;">Telegram raporları</div>`
+      + `<div class="mono" style="font-size:13px;line-height:1.9;">`
+      + (rp.izleme_baslangic
+          ? `İzleme ${rp.izleme_baslangic}'den beri: `
+            + ok(!rp.kacan.length, 'kaçan rapor yok', `${rp.kacan.length} kaçan rapor: ${rp.kacan.join(', ')}`) + '<br>'
+          : `<span class="muted">Tarihli log 15 Ekim 2026'da başladı; izleme ilk gece raporuyla başlayacak.</span><br>`)
+      + (rp.bekleyen ? `<span class="muted">${rp.bekleyen} raporu bekleniyor (gece 00:30'da gider)</span><br>` : '')
+      + (rp.gec.length ? `Geç gönderilen: <b>${rp.gec.join(', ')}</b> <span class="muted">(cron o gece çökmüştü)</span><br>` : '')
+      + '</div>'
+      + (rp.olaylar.length
+          ? '<div class="scroll"><table style="font-size:11px;margin-top:6px;"><thead><tr><th>Zaman</th><th style="text-align:left;">Log</th></tr></thead><tbody>'
+            + rp.olaylar.slice().reverse().map(o => {
+                const kotu = /Traceback|Error|UYARI/.test(o.satir);
+                const esc = o.satir.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+                return `<tr><td class="mono muted" style="white-space:nowrap;">${o.zaman}</td>`
+                  + `<td class="mono ${kotu?'neg':''}" style="text-align:left;">${esc}</td></tr>`;
+              }).join('')
+            + '</tbody></table></div>' : '');
+  }
+  $('pp-saglik').innerHTML = h || '<span class="muted">veri yok</span>';
 }
 
 // Kararı üreten iki sayı, eşikleriyle birlikte. Skor ve RSI aynı 0-100

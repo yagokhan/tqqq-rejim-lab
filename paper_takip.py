@@ -31,12 +31,16 @@ import argparse
 import html
 import json
 import os
+import re
 import sys
 import urllib.parse
 import urllib.request
 from datetime import date, datetime
 
 import pandas as pd
+from pandas.tseries.holiday import (AbstractHolidayCalendar, GoodFriday, Holiday,
+    USLaborDay, USMartinLutherKingJr, USMemorialDay, USPresidentsDay,
+    USThanksgivingDay, nearest_workday)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import belge_lab as B
@@ -154,9 +158,112 @@ def veri_yukle(yenile=True):
     return d
 
 
+def kesit(d, tarih):
+    """Veriyi `tarih` kapanışında kes: o gün bilinenden fazlası görünmesin.
+
+    Geç rapor için. gunluk_mesaj/cikis_kriterleri fiyatı d'nin SON satırından
+    okuyor; kesilmemiş d ile 9 Eylül raporu bugünün fiyatını yazardı.
+    """
+    t = pd.Timestamp(tarih)
+    kes = lambda x: x[x.index <= t]
+    return {k: ({a: kes(b) for a, b in v.items()} if isinstance(v, dict)
+                else kes(v) if isinstance(v, (pd.Series, pd.DataFrame)) else v)
+            for k, v in d.items()}
+
+
+def _log(mesaj, bar=None):
+    """Tarihli log satırı. 2026-10-15'e kadar log'da tarih yoktu; Eylül'de
+    çöken iki gecenin hangi günler olduğu yalnız sıralamadan tahmin edilebildi."""
+    ek = f" · bar {bar}" if bar else ""
+    print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {mesaj}{ek}", flush=True)
+
+
+# ------------------------------------------------- pano: veri sağlığı
+class _NYSE(AbstractHolidayCalendar):
+    """NYSE tam gün tatilleri (Columbus/Veterans açık, Good Friday kapalı)."""
+    rules = [Holiday("Yılbaşı", month=1, day=1, observance=nearest_workday),
+             USMartinLutherKingJr, USPresidentsDay, GoodFriday, USMemorialDay,
+             Holiday("Juneteenth", month=6, day=19, start_date="2022-01-01",
+                     observance=nearest_workday),
+             Holiday("Bağımsızlık", month=7, day=4, observance=nearest_workday),
+             USLaborDay, USThanksgivingDay,
+             Holiday("Noel", month=12, day=25, observance=nearest_workday)]
+
+
+def nyse_gunleri(bas, son):
+    """[bas, son] aralığındaki NYSE işlem günleri — veriden BAĞIMSIZ takvim;
+    eksik gün kontrolü verinin kendi takvimine bakarsa boşluğu göremez."""
+    gunler = pd.bdate_range(bas, son)
+    return gunler[~gunler.isin(_NYSE().holidays(bas, son))]
+
+
+def veri_sagligi(r, d, reg, bas):
+    """Defterin günleri borsa takvimiyle tam mı + serilerin son gözlemleri."""
+    eq = r["equity"].dropna()
+    eq = eq[eq.index >= pd.Timestamp(bas)]
+    bek = nyse_gunleri(bas, eq.index[-1] if len(eq) else bas)
+    seriler = []
+    for ad in ("qqq", "tqqq"):
+        seriler.append({"ad": ad.upper(), "tur": "fiyat", "son": str(d[ad].index[-1].date())})
+    for grup, tur in (("fiyat", "fiyat"), ("fred", "FRED")):
+        for ad, v in d.get(grup, {}).items():
+            v = v.dropna()
+            seriler.append({"ad": ad, "tur": tur,
+                            "son": str(v.index[-1].date()) if len(v) else None})
+    hesap = None
+    if reg is not None:
+        w = reg[reg.index >= pd.Timestamp(bas)]["hesaplanabilir"]
+        hesap = {str(int(k)): int(n) for k, n in w.value_counts().items()}
+    return {"kaynak": d.get("kaynak"), "beklenen": len(bek), "defterde": len(eq),
+            "eksik": [str(x.date()) for x in bek.difference(eq.index)],
+            "fazla": [str(x.date()) for x in eq.index.difference(bek)],
+            "seriler": seriler, "hesaplanabilir": hesap}
+
+
+_LOG_SATIR = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] (.*)$")
+
+
+def rapor_durumu(log, gunler):
+    """Tarihli log'dan hangi günün raporu gitti, hangisi kaçtı.
+
+    İzleme, tarihli log'daki İLK CRON raporuyla başlar: öncesi tarihsizdi,
+    hakkında bir şey söylenemez. Geç rapor (--tarih) izlemeyi başlatmaz ama
+    gönderilmiş sayılır. Son işlem günü henüz raporlanmadıysa 'bekleyen'dir
+    (rapor ertesi gece 00:30'da gider) — kaçan değil.
+    """
+    olaylar, gonderilen, gec, izleme = [], set(), set(), None
+    son_args, son_zaman = "", None
+    for satir in log.splitlines():
+        m = _LOG_SATIR.match(satir)
+        if m:
+            son_zaman, metin = m.group(1), m.group(2)
+            olaylar.append({"zaman": son_zaman, "satir": metin})
+            if metin.startswith("başladı:"):
+                son_args = metin
+            b = re.search(r"· bar (\d{4}-\d{2}-\d{2})$", metin)
+            if metin.startswith("gönderildi") and b:
+                gonderilen.add(b.group(1))
+                if "--tarih" in son_args:
+                    gec.add(b.group(1))
+                elif izleme is None:
+                    izleme = b.group(1)
+        elif son_zaman and (satir.startswith("Traceback") or "Error" in satir
+                            or satir.startswith("UYARI")):
+            olaylar.append({"zaman": son_zaman, "satir": satir.strip()})
+    tum = [str(x.date()) for x in gunler]
+    bekleyen = (tum[-1] if izleme and tum and tum[-1] not in gonderilen else None)
+    kacan = ([g for g in tum if g >= izleme and g not in gonderilen and g != bekleyen]
+             if izleme else [])
+    return {"izleme_baslangic": izleme, "gonderilen": sorted(gonderilen),
+            "gec": sorted(gec), "kacan": kacan, "bekleyen": bekleyen,
+            "olaylar": olaylar[-20:]}
+
+
 def kos(bitis=None, yenile=True, bas=None):
-    """Seçili yöntemi BASLANGIC'tan bugüne koştur."""
+    """Seçili yöntemi BASLANGIC'tan bugüne (ya da `bitis`e) koştur."""
     d = veri_yukle(yenile)
+    if bitis:
+        d = kesit(d, bitis)
     reg = B.regime_score(d, d["qqq"].index)     # skor her iki yöntemde de aynı
     son = bitis or str(d["tqqq"].index[-1].date())
     mot = _motor()
@@ -964,10 +1071,16 @@ def main():
     ap.add_argument("--duzeltme", action="store_true", help="başlangıç tarihi düzeltmesi")
     ap.add_argument("--karne", action="store_true", help="1/2/5/10 yıllık grafikli karne")
     ap.add_argument("--no-refresh", action="store_true", help="veriyi yeniden indirme")
+    ap.add_argument("--tarih", help="GEÇ RAPOR: o günün kapanışıyla günlük raporu "
+                                    "üret (YYYY-AA-GG); deftere yazmaz")
     a = ap.parse_args()
     SECILI = a.yontem
+    _log("başladı: " + " ".join(sys.argv[1:]))
 
-    d, reg, r, m = kos(yenile=not a.no_refresh)
+    d, reg, r, m = kos(bitis=a.tarih, yenile=not a.no_refresh)
+    bar = str(r["calendar"][-1].date())
+    if a.tarih and bar != a.tarih:
+        raise SystemExit(f"{a.tarih} işlem günü değil (son bar {bar})")
     eski = defter_oku()
     sorun = kilit_kontrol(eski, r["trades"])
 
@@ -1002,6 +1115,10 @@ def main():
         metin = tanitim_mesaji(d, reg, r, m)
     else:
         metin = gunluk_mesaj(d, reg, r, m)
+    if a.tarih:
+        metin = (f"⏰ <b>GEÇ RAPOR</b> — {_e(a.tarih)} raporu o gece gönderilemedi "
+                 f"(cron çöktü); o günün kapanışıyla şimdi üretildi.\n\n" + metin)
+        sorun = None                    # geçmiş kesit defterle kıyaslanmaz
     if sorun and not a.announce:
         metin += ("\n\n⚠️ <b>DEFTER UYARISI</b>: kapanmış "
                   f"{len(sorun)} işlem kaydı değişti (veri düzeltmesi olabilir). "
@@ -1013,8 +1130,10 @@ def main():
         print(metin)
     else:
         tg_gonder(metin)
-        print(f"gönderildi ({len(metin)} karakter)")
+        _log(f"gönderildi ({len(metin)} karakter)", bar=bar)
 
+    if a.tarih:                         # geç rapor canlı defteri ezmez
+        return
     if not sorun:                       # yalnız çakışma yokken deftere yaz
         json.dump({"guncelleme": datetime.now().isoformat(),
                    "baslangic": BASLANGIC, "sermaye": SERMAYE,

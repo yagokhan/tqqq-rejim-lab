@@ -100,18 +100,19 @@ def _uc_tarih(x):
     return m.group(1) if m else None
 
 
-def _uc_barlar(sym, bas, bit, key):
+def _uc_barlar(sym, bas, bit):
+    """Günlük yüksek/düşük — YAHOO'dan (2026-10-15; FMP kotası kalıcı dolu,
+    sütunlar '—' kalıyordu). belge_lab'ın Yahoo katmanı: yfinance oturumu,
+    tekrar deneme, kapanmamış son barı atma. Yahoo `end` HARİÇ → +1 gün."""
     anahtar = (sym, bas, bit)
     if anahtar not in _UC_CACHE:
-        import veri as s2      # bu deponun veri katmanı
-        df = s2._fmp_daily_one(sym, key, bas, bit)
-        # DİKKAT: FMP çerçevesinde sütunlar BÜYÜK harf (s2.OHLCV =
-        # ['Open','High','Low','Close','Volume']). Küçük harfle erişmek
-        # KeyError verir ve sessizce None'a düşerdi.
-        _KO, _KY, _KD, _KC, _KV = s2.OHLCV
+        import belge_lab as BL
+        son = (datetime.date.fromisoformat(bit)
+               + datetime.timedelta(days=1)).isoformat()
+        df = BL._yahoo_cerceve(sym, bas, son)
         _UC_CACHE[anahtar] = (None if df is None or df.empty else
                               {i.strftime("%Y-%m-%d"): (float(h), float(lo))
-                               for i, h, lo in zip(df.index, df[_KY], df[_KD])})
+                               for i, h, lo in zip(df.index, df["High"], df["Low"])})
     return _UC_CACHE[anahtar]
 
 
@@ -121,13 +122,6 @@ def _islem_uclari(trades):
     Veri alınamazsa alanlar None kalır — tablo yine çalışır, o sütunlar '—'
     gösterir. Sessizce yanlış sayı yazmaktansa boş bırakılır."""
     if not trades:
-        return trades
-    try:
-        import veri as s2      # bu deponun veri katmanı
-        key = s2._fmp_key()
-        if not key:
-            return trades
-    except Exception:
         return trades
 
     pencere = {}                       # sembol başına TEK indirme
@@ -142,7 +136,7 @@ def _islem_uclari(trades):
     if pencere:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=min(8, len(pencere))) as ex:
-            isler = {sym: ex.submit(_uc_barlar, sym, a, z, key)
+            isler = {sym: ex.submit(_uc_barlar, sym, a, z)
                      for sym, (a, z) in pencere.items()}
             for sym, f in isler.items():
                 try:
@@ -628,7 +622,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (OSError, ValueError):
                 pass                                # defter yoksa sorun değil
 
+            # Veri sağlığı + rapor durumu: borsa takvimine göre eksik gün,
+            # serilerin son gözlemi, tarihli cron log'undan gönderilen/kaçan rapor.
+            saglik = P.veri_sagligi(r, d, reg, P.BASLANGIC)
+            try:
+                with open(os.path.expanduser("~/swing2_out/paper_takip.log"),
+                          encoding="utf-8", errors="replace") as fh:
+                    raporlar = P.rapor_durumu(fh.read(), r["equity"].dropna().index[
+                        r["equity"].dropna().index >= bas])
+            except OSError:
+                raporlar = None
+
             self.send_json(200, {
+                "saglik": saglik, "raporlar": raporlar,
                 "yontem": {"ad": P._y()["ad"], "emoji": P._y()["emoji"],
                            "alt": P._y()["alt"], "kw": P._y()["kw"]},
                 "baslangic": P.BASLANGIC, "sermaye": P.SERMAYE,
