@@ -52,8 +52,16 @@ import belge_lab as B
 # +%75 taşıdığı yerde −%17 gösteriyordu.
 # 26 Mart = KARAR günü; emir kural gereği ertesi açılışta (27 Mart) dolar.
 # Bu tarihten başlatmak kesintisiz koşuyla BİREBİR aynı işlemleri veriyor.
-BASLANGIC = "2026-03-26"
-SERMAYE = 10_000.0
+#
+# 2026-11-16: kullanıcı 6 Kasım dip alımıyla GERÇEK işleme başladı; kâğıt takip
+# o pozisyondan yeniden başlatıldı. 5 Kasım = karar günü, alım 6 Kasım açılışı.
+# Sermaye ve dolum fiyatı gerçek hesaptan: $3.822,67 ile ortalama $52,61.
+# Eski defter (26 Mart başlangıçlı, $10.000) ~/.paper_belge5.json.bak.* içinde.
+BASLANGIC = "2026-11-05"
+SERMAYE = 3_822.67
+# Gerçek hesaptaki ortalama dolum fiyatları (gün → fiyat). Girilen gün motor
+# açılış fiyatı yerine bunu kullanır, maliyet eklemez. Girilmeyen gün = açılış.
+GERCEK_DOLUM = {"2026-11-06": 52.61}
 TG = "https://api.telegram.org/bot{tok}/{method}"
 
 # Takip edilebilir yöntemler. `kw` motorun backtest çağrısına geçer.
@@ -323,8 +331,15 @@ def kos(bitis=None, yenile=True, bas=None):
     reg = B.regime_score(d, d["qqq"].index)     # skor her iki yöntemde de aynı
     son = bitis or str(d["tqqq"].index[-1].date())
     mot = _motor()
-    r = mot.backtest(d["qqq"], d["tqqq"], reg["score"], d["nakit"],
-                     start=bas or BASLANGIC, end=son, capital=SERMAYE, **_y()["kw"])
+    nakit = d["nakit"]
+    if not bas and nakit is not None:
+        # Para gerçek hesaba ALIM günü girdi: karar gününden alım açılışına
+        # kadarki bir gecelik bono faizi uydurma olurdu (sermaye sent sent tutsun).
+        nakit = nakit.copy()
+        nakit[nakit.index <= pd.Timestamp(BASLANGIC)] = 0.0
+    r = mot.backtest(d["qqq"], d["tqqq"], reg["score"], nakit,
+                     start=bas or BASLANGIC, end=son, capital=SERMAYE,
+                     gercek_dolum=GERCEK_DOLUM, **_y()["kw"])
     m = mot.stats(r["equity"], r["trades"], r["acik"], r["exposure"], SERMAYE, r)
     return d, reg, r, m
 

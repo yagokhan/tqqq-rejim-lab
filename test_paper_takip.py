@@ -81,13 +81,13 @@ def test_kesit_tum_serileri_tarihte_keser():
 def test_gec_rapor_deftere_yazmaz(tmp_path, monkeypatch):
     """Eski bir günün raporu canlı defteri o günün anlık görüntüsüyle ezmemeli."""
     defter = tmp_path / "defter.json"
-    defter.write_text('{"son_bar": "2026-10-14"}')
+    defter.write_text('{"son_bar": "2026-11-13"}')
     monkeypatch.setattr(P, "DEFTER", lambda: str(defter))
     monkeypatch.setattr(P, "tg_gonder", lambda m: None)
-    monkeypatch.setattr(sys, "argv", ["paper_takip.py", "--tarih", "2026-09-09",
+    monkeypatch.setattr(sys, "argv", ["paper_takip.py", "--tarih", "2026-11-10",
                                       "--no-refresh", "--dry-run"])
     P.main()
-    assert defter.read_text() == '{"son_bar": "2026-10-14"}'
+    assert defter.read_text() == '{"son_bar": "2026-11-13"}'
 
 
 def test_log_satiri_tarihli(capsys):

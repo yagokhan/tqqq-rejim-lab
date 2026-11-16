@@ -445,6 +445,20 @@ function renderPaper(d){
         + `<span class="muted" style="font-weight:400;">· yalnız bilgi, motor uygulamaz</span></div>`
         + `<div class="mono" style="font-size:13px;line-height:1.8;">`
         + gm.satirlar.map(escH).join('<br>') + `</div>`;
+    } else if(gd){
+      // Uyarı yokken de görünür: kural unutulmasın (Telegram'daki tek satırın karşılığı)
+      kutu.style.display = '';
+      kutu.style.borderLeft = '4px solid rgba(138,149,173,.4)';
+      kutu.innerHTML =
+        `<div class="kicker" style="margin-bottom:8px;">🧭 Genç düşüş uyarısı: <b class="pos">yok</b> `
+        + `<span class="muted" style="font-weight:400;">· yalnız bilgi, motor uygulamaz</span></div>`
+        + `<div class="mono" style="font-size:13px;line-height:1.8;">`
+        + `QQQ zirvesi <b>${escH(gd.zirve_tarih)}</b> @ $${F(gd.zirve_fiyat)} · üzerinden `
+        + `<b>${gd.zirve_yasi}</b> işlem günü geçti (sınır ${gd.esik})<br>`
+        + `bu düşüşte dip %30 stopu: ${gd.stop_sayisi} kez<br>`
+        + `<span class="muted">Uyarı ne zaman çıkar: bu düşüşte dip pozisyonu %30 stop olur ve zirvenin `
+        + `üzerinden ${gd.esik} işlem gününden fazla geçmişse — o durumda yeniden dip alımı geçmişte `
+        + `art arda stop yedirdi (2000-02, 2008).</span></div>`;
     } else {
       kutu.style.display = 'none';
       kutu.innerHTML = '';

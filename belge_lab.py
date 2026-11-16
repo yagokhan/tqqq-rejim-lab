@@ -587,7 +587,7 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
              ema_len=EMA_LEN, wrsi_len=WRSI_LEN, weekly_mode="developing",
              maliyet_bps=MALIYET_BPS, nakit_faiz=True, sinyal_kaydir=0,
              dolum="acilis", half_gain=HALF_GAIN,
-             half_frac=HALF_FRAC, tp_bekle=TP_BEKLE) -> dict:
+             half_frac=HALF_FRAC, tp_bekle=TP_BEKLE, gercek_dolum=None) -> dict:
     """Belgedeki durum makinesi.
 
     ZAMANLAMA (belgenin 1. farkı): karar bar t'nin KAPANIŞINDA verilir, emir
@@ -601,6 +601,11 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
     `sinyal_kaydir`: sağlamlık sınavı. +1 = kararlar bir gün GECİKMELİ veriyle
     (kötüleşmeli), −1 = bir gün SONRANIN verisiyle (look-ahead; iyileşmeli).
     Sıralamanın doğru çıkması motorun geleceği görmediğinin kanıtıdır.
+
+    `gercek_dolum`: {"YYYY-AA-GG": fiyat} — gerçek hesapta o gün alınan/satılan
+    ORTALAMA fiyat. O günün emri açılış yerine bu fiyattan ve MALİYETSİZ dolar
+    (ortalama fiyat masrafı zaten içerir). Yalnız canlı takip kullanır; sinyal
+    ve kurallar değişmez.
 
     `dolum`: "acilis" = BELGENİN kuralı (ertesi gün açılış). "kapanis" =
     Makro-5/Rejim-5 konvansiyonu (aynı barın kapanışı) — yalnız TEŞHİS için,
@@ -680,6 +685,10 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
 
         # ---- 2) BEKLEYEN EMİRLER: BUGÜNKÜ AÇILIŞTAN
         if bekleyen and np.isfinite(o) and o > 0:
+            mal_model = mal
+            gf = (gercek_dolum or {}).get(str(d.date()))
+            if gf:                                     # gerçek hesaptaki dolum
+                o, mal = float(gf), 0.0
             for tur, frac, why in bekleyen:
                 if tur == "al":
                     al(d, o, why); marks.append((d, why))
@@ -700,6 +709,7 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
                     sat(d, o, 1.0, why); marks.append((d, "sat"))
                     pos, shares = None, 0.0
             bekleyen = []
+            mal = mal_model
 
         # ---- 3) KAPANIŞTA KARAR (emir yarın açılışta)
         s = float(sw.loc[d]); r = float(rw.loc[d])
