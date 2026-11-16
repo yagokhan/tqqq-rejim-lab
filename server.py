@@ -426,8 +426,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.handle_belge()
         if self.path.startswith("/api/deney"):
             return self.handle_makro(macro_set="deney")
-        if self.path.startswith("/api/dolum"):
-            return self.handle_dolum()
+        if self.path.startswith("/api/manuel"):
+            return self.handle_manuel()
         self.send_json(404, {"error": "not found"})
 
     def do_OPTIONS(self):
@@ -438,31 +438,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
 
-    # ---- /api/dolum ----  gerçek hesaptaki alış/satış fiyatını elle gir
-    def handle_dolum(self):
-        """{"tarih": "YYYY-AA-GG", "fiyat": 52.61} kaydeder; fiyat null → siler.
-
-        Kayıttan sonra defter yeni fiyatla yeniden yazılır (eskisi .bak'a):
-        yoksa gece koşusu kapanmış işlemin fiyatı değişti diye defteri dondurur."""
+    # ---- /api/manuel ----  gerçek alış/satışları elle gir (motordan ayrı tutulur)
+    def handle_manuel(self):
+        """{"tarih","tur":"al"|"sat","fiyat","tutar"} ekler · {"sil": i} siler."""
         try:
-            import shutil
             import pandas as pd
             import paper_takip as P
             n = int(self.headers.get("Content-Length", "0"))
             g = json.loads(self.rfile.read(n) or b"{}")
-            d = P.veri_yukle(False)
-            op = d["tqqq"]["open"]
-            t = pd.Timestamp(str(g.get("tarih")))
-            # Bugünkü emrin barı henüz yok: kaba kontrol son kapanışa göre yapılır.
-            acilis = (float(op.loc[t]) if t in op.index
-                      else float(d["tqqq"]["close"].iloc[-1]))
-            gd = P.gercek_dolum_yaz(g.get("tarih"), g.get("fiyat"), acilis=acilis)
-            d, reg, r, m = P.kos(yenile=False)
-            if os.path.exists(P.DEFTER()):
-                shutil.copy2(P.DEFTER(), P.DEFTER() + ".bak."
-                             + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
-            P.defter_yaz(r, m)
-            self.send_json(200, {"ok": True, "dolum": gd})
+            if "sil" in g:
+                L = P.manuel_sil(g["sil"])
+            else:
+                tq = P.veri_yukle(False)["tqqq"]
+                try:
+                    t = pd.Timestamp(str(g.get("tarih")))
+                except Exception:
+                    t = None
+                # Barı gelmemiş gün (bugünkü işlem): kaba kontrol son kapanışa göre.
+                ref = (float(tq["open"].loc[t]) if t is not None and t in tq.index
+                       else float(tq["close"].iloc[-1]))
+                L = P.manuel_ekle(g.get("tarih"), g.get("tur"), g.get("fiyat"),
+                                  g.get("tutar"), ref=ref)
+            self.send_json(200, {"ok": True, "islemler": L})
         except ValueError as e:
             self.send_json(400, {"error": str(e)})
         except Exception as e:
@@ -621,6 +618,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
             sk_s, rs_s = r["score"], r["wrsi"]
             equity = [{"date": str(dt.date()), "equity": _f(v),
+                       "px": _f(tq.loc[dt]),
                        "tqqq": _f(P.SERMAYE * float(tq.loc[dt]) / t0),
                        "qqq": _f(P.SERMAYE * float(qc.loc[dt]) / q0),
                        "skor": _f(sk_s.loc[dt]) if dt in sk_s.index else None,
@@ -706,7 +704,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "cikis": P.cikis_kriterleri(d, r), # çıkış kuralları + mesafeler
                 "giris": P.giris_kriterleri(d, reg, r),  # nakitteyken giriş uzaklığı
                 "emir": r.get("bekleyen") or [],   # sonraki açılışta dolacak emir
-                "dolumlar": P.dolum_listesi(r, d),  # gerçek alış/satış fiyatları
+                # gerçek (elle girilen) işlemler: ayrı eğri + kâr/zarar
+                "manuel": P.manuel_hesap(P.manuel_oku(), tq, cal),
                 "skor": P.skor_detayi(d, reg, r),  # rejim skoru açılımı
                 "bench": {"tqqq_roi": _f(100 * (float(tq.iloc[-1]) / t0 - 1)),
                           "qqq_roi": _f(100 * (float(qc.iloc[-1]) / q0 - 1))},

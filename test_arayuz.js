@@ -220,6 +220,10 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
       renderPaper(pd);
       ok((store['pp-metrics'].innerHTML || '').includes('Portföy'), 'metrik kartları boş');
       ok((store['pp-sinyal'].innerHTML || '').includes('rejim skoru'), 'sinyal kutusu boş');
+      // Gerçek (manuel) işlemler kartı: her işlem tabloda, özet dolu, iki grafik de çizilmiş
+      for (const x of pd.manuel.islemler) ok((store['pp-manuel-tablo'].innerHTML || '').includes(x.tarih), `manuel işlem tabloda yok: ${x.tarih}`);
+      ok((store['pp-manuel-ozet'].innerHTML || '').includes('getiri'), 'manuel özet boş');
+      ok(pd.manuel.seri.length === pd.equity.length, 'manuel eğri ile sermaye eğrisi aynı günleri taşımıyor');
       // Çıkış kriterleri: kural sayısı veriyle uyuşmalı, en yakın tetik görünmeli
       const sd = store['pp-skor-detay'].innerHTML || '';
       for (const f of pd.skor.faktorler) ok(sd.includes(f.olcum), `skor kartında ölçüm yok: ${f.ad}`);

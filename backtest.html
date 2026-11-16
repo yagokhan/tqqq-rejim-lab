@@ -129,11 +129,25 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
 
     <div class="card" id="pp-pozisyon" title="Şu an taşınan pozisyon. Kâğıt defteri, yöntemin backtestte yaptığı SON ALIMDAN başlar."></div>
 
+    <div class="card" id="pp-manuel-kart" title="Gerçek hesabında yaptığın alış ve satışlar. Kâğıt defterden AYRI tutulur: defter kural gereği açılış fiyatından işlem yapar, burası senin gerçekleşen fiyatın ve tutarın. Telegram raporuna girmez.">
+      <div class="kicker" style="margin-bottom:8px;">👤 Gerçek işlemlerin (manuel)</div>
+      <div id="pp-manuel-ozet" class="mono" style="font-size:13px;line-height:1.8;margin-bottom:10px;"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:6px;">
+        <label class="fld"><span class="kicker">Tarih</span><input type="date" id="pp-m-tarih"></label>
+        <label class="fld"><span class="kicker">İşlem</span><select id="pp-m-tur"><option value="al">Alış</option><option value="sat">Satış</option></select></label>
+        <label class="fld"><span class="kicker">Ortalama fiyat ($)</span><input type="text" inputmode="decimal" id="pp-m-fiyat" placeholder="örn. 57.40" style="width:110px;"></label>
+        <label class="fld" title="Alışta: harcadığın dolar tutarı. Satışta: boş bırakırsan elindekinin tamamı satılmış sayılır; kısmi satışta sattığın dolar tutarını yaz."><span class="kicker">Tutar ($)</span><input type="text" inputmode="decimal" id="pp-m-tutar" placeholder="satışta boş = tamamı" style="width:150px;"></label>
+        <button class="btn" onclick="manuelEkle()">Ekle</button>
+      </div>
+      <div id="pp-manuel-msg" class="muted" style="font-size:12px;margin-bottom:8px;"></div>
+      <div id="pp-manuel-tablo"></div>
+      <div class="kicker" style="margin:14px 0 6px;">Giriş / çıkış grafiği — gerçek işlemlerin</div>
+      <div style="height:280px;position:relative;"><canvas id="pp-manuel-chart"></canvas></div>
+    </div>
+
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:10px;flex-wrap:wrap;">
-        <div class="kicker">Sermaye eğrisi — $10.000 ne oldu</div>
-        <label class="mono muted" style="font-size:11px;display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;" title="Yüzde değişimi doğru okumak için logaritmik eksen.">
-          <input type="checkbox" id="pp-log" onchange="renderPaperChart()"> log eksen</label>
+        <div class="kicker" title="Dördü de aynı günden ölçülür. Otomatik = kâğıt defter: kural gereği açılış fiyatından alır/satar (+5 bps). Manuel = senin girdiğin gerçek işlemler; yüzdesi tutardan bağımsızdır (pozisyon taşınırken fiyat değişimi). Al-tut = karar günü kapanışından alıp hiç satmayan.">Getiri karşılaştırması — % kâr / zarar</div>
           <button class="btn" style="padding:3px 9px;font-size:11px;" title="Grafikte yakınlaştır: fare tekerleği ya da telefonda ÇİFT PARMAK; sürükleyerek kaydır. Bu düğme tam görünüme döndürür." onclick="zoomSifirla(ppChart)">⟲ zoom sıfırla</button>
       </div>
       <div style="height:320px;position:relative;"><canvas id="pp-chart"></canvas></div>
@@ -146,8 +160,6 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
       </div>
       <div style="height:260px;position:relative;"><canvas id="pp-skor-chart"></canvas></div>
     </div>
-
-    <div class="card" id="pp-dolum-kart" title="Gerçek hesabında gerçekleşen ORTALAMA alış/satış fiyatı. Girdiğin gün defter açılış fiyatı yerine bunu kullanır ve o işleme ayrıca maliyet eklemez. Boş bırakılan gün açılış fiyatıyla (+5 bps) hesaplanır."><div class="kicker" style="margin-bottom:8px;">Gerçek alış / satış fiyatların</div><div id="pp-dolum"></div></div>
 
     <div class="card" id="pp-giris-kart" title="Yeniden alım için iki yol ve her şartın bugünkü durumu. Şartlar motordan okunur, Telegram mesajıyla aynı kaynaktır."><div class="kicker" id="pp-giris-baslik" style="margin-bottom:8px;">Yeniden alım için ne lazım</div><div id="pp-giris"></div></div>
 
@@ -368,19 +380,103 @@ function showTab(t){
 // başlangıç. Burada hiçbir sayı yeniden hesaplanmaz, yalnız gösterilir.
 let PAPER_VERI = null, ppChart = null;
 
-async function dolumKaydet(tarih, deger){
-  const msg = $('pp-dolum-msg');
-  const fiyat = deger === null ? null : parseFloat(String(deger).replace(',', '.'));
-  if(deger !== null && !(fiyat > 0)){ msg.innerHTML = '<span class="neg">Geçerli bir fiyat yaz.</span>'; return; }
+// ── Gerçek (manuel) işlemler ── kâğıt defterden AYRI: farklı tutar, farklı fiyat.
+function renderManuel(d){
+  const mn = d.manuel; if(!mn) return;
+  const o = mn.ozet, dolar = v => (v<0?'−$':'$') + F(Math.abs(v),2), cls = x => x>=0 ? 'pos' : 'neg';
+  $('pp-manuel-ozet').innerHTML = (o.adet > 0
+      ? `Elinde <b>${F(o.adet,2)} adet</b> TQQQ · ortalama maliyet <b>$${F(o.ort_maliyet)}</b> · `
+        + `son fiyat $${F(o.fiyat)} · değeri <b>$${F(o.deger,2)}</b><br>`
+        + `açık pozisyon: <b class="${cls(o.acik_kar)}">${Fp(o.acik_pct,2)} (${o.acik_kar>=0?'+':''}${dolar(o.acik_kar)})</b>`
+      : `Şu an <b>pozisyon yok</b> (nakitte)`)
+    + ` · kapanan işlemlerden: <b class="${cls(o.gercek_kar)}">${o.gercek_kar>=0?'+':''}${dolar(o.gercek_kar)}</b>`
+    + ` · toplam: <b class="${cls(o.toplam_kar)}">${o.toplam_kar>=0?'+':''}${dolar(o.toplam_kar)}</b>`
+    + ` · getiri <b class="${cls(o.pct)}">${Fp(o.pct,2)}</b>`;
+  $('pp-manuel-tablo').innerHTML = mn.islemler.length
+    ? `<table style="font-size:12px;"><thead><tr><th>gün</th><th>işlem</th><th>fiyat</th><th>adet</th>`
+      + `<th>tutar</th><th>kâr / zarar</th><th></th></tr></thead><tbody>`
+      + mn.islemler.map(x => `<tr><td class="mono">${x.tarih}${x.bekliyor?' <span class="muted" title="Bu günün fiyat verisi henüz gelmedi; grafiğe gece işlenir.">⏳</span>':''}</td>`
+        + `<td>${x.tur==='al'?'🟢 alış':'🔴 satış'}</td><td class="mono">$${F(x.fiyat)}</td>`
+        + `<td class="mono">${F(x.adet,2)}</td><td class="mono">$${F(x.tutar,2)}</td>`
+        + `<td class="mono ${x.kar==null?'muted':cls(x.kar)}">${x.kar==null?'—':Fp(x.kar_pct,2)+' ('+(x.kar>=0?'+':'')+dolar(x.kar)+')'}</td>`
+        + `<td><button class="btn" style="padding:2px 8px;font-size:11px;" onclick="manuelSil(${x.i}, '${x.tarih}')">Sil</button></td></tr>`).join('')
+      + `</tbody></table>`
+    : `<div class="muted" style="font-size:12px;">Henüz işlem girilmedi.</div>`;
+  const t = $('pp-m-tarih');
+  if(t && !t.value){ const b = new Date(); t.value = new Date(b - b.getTimezoneOffset()*60000).toISOString().slice(0,10); }
+  renderManuelChart();
+}
+
+async function manuelGonder(govde, basari){
+  const msg = $('pp-manuel-msg');
   msg.textContent = 'kaydediliyor…';
   try{
-    const res = await fetch('/api/dolum', {method:'POST', headers:{'Content-Type':'application/json'},
-                                           body: JSON.stringify({tarih, fiyat})});
+    const res = await fetch('/api/manuel', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(govde)});
     const j = await res.json();
     if(!res.ok){ msg.innerHTML = `<span class="neg">${escH(j.error||'kaydedilemedi')}</span>`; return; }
     await loadPaper(false);
-    $('pp-dolum-msg').innerHTML = `<span class="pos">${tarih} ${fiyat===null?'silindi':'kaydedildi: $'+fiyat}</span>`;
+    $('pp-manuel-msg').innerHTML = `<span class="pos">${escH(basari)}</span>`;
   }catch(e){ msg.innerHTML = `<span class="neg">${escH(String(e))}</span>`; }
+}
+function manuelEkle(){
+  const sayi = id => { const v = String($(id).value).trim().replace(',', '.'); return v === '' ? null : parseFloat(v); };
+  const tarih = $('pp-m-tarih').value, tur = $('pp-m-tur').value, fiyat = sayi('pp-m-fiyat'), tutar = sayi('pp-m-tutar');
+  const msg = $('pp-manuel-msg');
+  if(!tarih){ msg.innerHTML = '<span class="neg">Tarih seç.</span>'; return; }
+  if(!(fiyat > 0)){ msg.innerHTML = '<span class="neg">Ortalama fiyatı yaz.</span>'; return; }
+  if(tur === 'al' && !(tutar > 0)){ msg.innerHTML = '<span class="neg">Alışta tutarı ($) yaz.</span>'; return; }
+  manuelGonder({tarih, tur, fiyat, tutar}, `${tarih} ${tur==='al'?'alış':'satış'} kaydedildi`)
+    .then(() => { $('pp-m-fiyat').value = ''; $('pp-m-tutar').value = ''; });
+}
+function manuelSil(i, tarih){
+  if(!confirm(tarih + ' işlemi silinsin mi?')) return;
+  manuelGonder({sil: i}, tarih + ' işlemi silindi');
+}
+
+// Çizgi sonuna / işaret üstüne yazı: Chart.js eklentisi (ek kütüphane yok).
+const YAZI_EKLENTI = {id:'yazi', afterDatasetsDraw(ch){
+  const c = ch.ctx; c.save(); c.font = '600 11px ui-monospace, monospace'; c.textBaseline = 'middle';
+  ch.data.datasets.forEach((ds, di) => {
+    const meta = ch.getDatasetMeta(di); if(meta.hidden) return;
+    if(ds.sonYazi){                                   // çizginin son noktasına değer
+      let k = ds.data.length - 1; while(k >= 0 && ds.data[k] == null) k--;
+      if(k < 0 || !meta.data[k]) return;
+      c.fillStyle = ds.borderColor; c.textAlign = 'left';
+      c.fillText(ds.sonYazi(ds.data[k]), meta.data[k].x + 5, meta.data[k].y);
+    }
+    if(ds.etiketler){                                 // işaretlerin üstüne etiket
+      c.textAlign = 'center';
+      ds.data.forEach((v, k) => { if(v == null || !meta.data[k] || !ds.etiketler[k]) return;
+        c.fillStyle = ds.borderColor;
+        c.fillText(ds.etiketler[k], meta.data[k].x, meta.data[k].y + (ds.etiketAlt ? 16 : -14)); });
+    }
+  });
+  c.restore();
+}};
+
+let ppManuelChart = null;
+function renderManuelChart(){
+  const d = PAPER_VERI; if(!d || !d.manuel) return;
+  if(ppManuelChart) ppManuelChart.destroy();
+  const px = {}; d.equity.forEach(x => px[x.date] = x.px);
+  const isl = d.manuel.islemler;
+  const gunler = [...new Set([...d.equity.map(x=>x.date), ...isl.map(x=>x.tarih)])].sort();
+  const nokta = tur => gunler.map(g => { const v = isl.filter(x => x.tarih===g && x.tur===tur); return v.length ? v[v.length-1].fiyat : null; });
+  const etiket = tur => gunler.map(g => { const v = isl.filter(x => x.tarih===g && x.tur===tur); if(!v.length) return null;
+    const x = v[v.length-1]; return tur==='al' ? `AL $${F(x.fiyat)}` : `SAT $${F(x.fiyat)} · ${Fp(x.kar_pct,1)}`; });
+  const ipucu = c => { const g = gunler[c.dataIndex];
+    if(c.datasetIndex === 0) return 'TQQQ kapanış: $' + F(c.parsed.y);
+    return isl.filter(x => x.tarih===g && x.tur===(c.datasetIndex===1?'al':'sat')).map(x =>
+      `${x.tur==='al'?'ALIŞ':'SATIŞ'} ${F(x.adet,2)} adet @ $${F(x.fiyat)} = $${F(x.tutar,2)}`
+      + (x.kar!=null ? ` · kâr ${Fp(x.kar_pct,2)} (${x.kar>=0?'+':'−'}$${F(Math.abs(x.kar),2)})` : '')); };
+  ppManuelChart = new Chart($('pp-manuel-chart'), {type:'line', plugins:[YAZI_EKLENTI], data:{ labels: gunler, datasets:[
+      {label:'TQQQ kapanış', data:gunler.map(g => px[g] ?? null), borderColor:'#8a95ad', borderWidth:1.4, pointRadius:0, tension:.1, spanGaps:true},
+      {label:'▲ alış', data:nokta('al'), etiketler:etiket('al'), etiketAlt:true, showLine:false, borderColor:'#27c281', backgroundColor:'#27c281', pointStyle:'triangle', pointRadius:8, pointHoverRadius:10},
+      {label:'▼ satış', data:nokta('sat'), etiketler:etiket('sat'), showLine:false, borderColor:'#ff6b6b', backgroundColor:'#ff6b6b', pointStyle:'triangle', pointRotation:180, pointRadius:8, pointHoverRadius:10}]},
+    options:{responsive:true, maintainAspectRatio:false, layout:{padding:{top:18, right:30, bottom:6}},
+      plugins:{zoom: ZOOM, legend:{labels:{color:'#8a95ad', usePointStyle:true}}, tooltip:{callbacks:{label:ipucu}}},
+      scales:{x:{ticks:{color:AXIS,maxTicksLimit:8,maxRotation:0,autoSkip:true},grid:{color:GRID}},
+              y:{ticks:{color:AXIS, callback:v=>'$'+F(v,0)}, grid:{color:GRID}, grace:'12%'}}}});
 }
 
 async function loadPaper(yenile){
@@ -506,28 +602,8 @@ function renderPaper(d){
     $('pp-pozisyon').innerHTML = '<div class="kicker">💵 NAKİTTE — açık pozisyon yok</div>';
   }
 
-  // ── gerçek alış/satış fiyatları (elle giriş) ──
-  {
-    const dl = d.dolumlar || [];
-    $('pp-dolum').innerHTML =
-      `<div style="font-size:12.5px;margin-bottom:8px;">Gerçekleşen <b>ortalama fiyatını</b> yaz, Kaydet'e bas: `
-      + `defter o günü açılış fiyatı yerine senin fiyatınla hesaplar. Boş bırakırsan açılış fiyatı kullanılır.</div>`
-      + `<table style="font-size:12px;"><thead><tr><th>gün</th><th>işlem</th><th>açılış</th>`
-      + `<th>defterde</th><th>gerçek fiyatın</th><th></th></tr></thead><tbody>`
-      + dl.map((x,i) => `<tr><td class="mono">${x.tarih}</td>`
-        + `<td>${x.tur==='alım'?'🟢':'🔴'} ${x.tur}${x.bekliyor?' <span class="muted">(bekliyor)</span>':''}</td>`
-        + `<td class="mono">${x.acilis!=null?'$'+F(x.acilis):'—'}</td>`
-        + `<td class="mono">${x.fiyat!=null?'$'+F(x.fiyat):'—'} ${x.gercek!=null?'<span class="pos">gerçek</span>':(x.bekliyor?'':'<span class="muted">açılış</span>')}</td>`
-        + `<td><input id="pp-dolum-f${i}" type="number" step="0.01" min="0" inputmode="decimal" `
-        + `value="${x.gercek!=null?x.gercek:''}" placeholder="örn. 57.40" style="width:96px;"></td>`
-        + `<td style="white-space:nowrap;"><button class="btn" style="padding:3px 9px;font-size:11px;" `
-        + `onclick="dolumKaydet('${x.tarih}', document.getElementById('pp-dolum-f${i}').value)">Kaydet</button>`
-        + (x.gercek!=null ? ` <button class="btn" style="padding:3px 9px;font-size:11px;" `
-          + `onclick="dolumKaydet('${x.tarih}', null)">Sil</button>` : '') + `</td></tr>`).join('')
-      + `</tbody></table><div id="pp-dolum-msg" class="muted" style="font-size:12px;margin-top:6px;"></div>`
-      + (dl.some(x => x.bekliyor) ? `<div class="muted" style="font-size:11px;margin-top:4px;">`
-        + `"Bekliyor" satırı bugünkü emirdir: fiyatını şimdi girebilirsin, gece o günün verisi gelince deftere işlenir.</div>` : '');
-  }
+  // ── gerçek (manuel) işlemler: motordan ayrı tutulur ──
+  renderManuel(d);
 
   // ── girişe uzaklık (yalnız nakitteyken) ──
   const kutular = v => `<span class="dots">` + v.map(x =>
@@ -769,20 +845,25 @@ function renderPaperSkor(){
 
 function renderPaperChart(){
   const d = PAPER_VERI; if(!d) return;
-  const logEl = $('pp-log'), log = logEl && logEl.checked;
   if(ppChart) ppChart.destroy();
-  const yfmt = v => '$'+(v>=1000 ? (v/1000).toFixed(0)+'k' : v.toFixed(0));
-  ppChart = new Chart($('pp-chart'), {type:'line', data:{
+  const s0 = d.sermaye, pct = v => v == null ? null : (v/s0 - 1)*100;
+  const mp = {}; ((d.manuel||{}).seri||[]).forEach(x => mp[x.date] = x.pct);
+  const yz = v => (v>=0?'+':'−') + '%' + F(Math.abs(v),1);
+  const cizgi = (label, data, renk, ek) => Object.assign({label, data, borderColor:renk, backgroundColor:renk,
+      pointRadius:0, tension:.1, spanGaps:true, sonYazi:yz}, ek);
+  ppChart = new Chart($('pp-chart'), {type:'line', plugins:[YAZI_EKLENTI], data:{
     labels: d.equity.map(x=>x.date),
     datasets:[
-      {label:'Belge-5 (kâğıt)', data:d.equity.map(x=>x.equity), borderColor:'#27c281', borderWidth:1.8, pointRadius:0, tension:.1, spanGaps:true},
-      {label:'TQQQ al-tut', data:d.equity.map(x=>x.tqqq), borderColor:'#f5b14c', borderWidth:1.2, pointRadius:0, tension:.1, borderDash:[4,3], spanGaps:true},
-      {label:'QQQ al-tut', data:d.equity.map(x=>x.qqq), borderColor:'#5aa2ff', borderWidth:1.2, pointRadius:0, tension:.1, borderDash:[2,3], spanGaps:true}]},
+      cizgi('Otomatik (açılış fiyatı)', d.equity.map(x=>pct(x.equity)), '#27c281', {borderWidth:1.8}),
+      cizgi('Manuel (gerçek işlemlerin)', d.equity.map(x=>mp[x.date] ?? null), '#c58bff', {borderWidth:2.2}),
+      cizgi('TQQQ al-tut', d.equity.map(x=>pct(x.tqqq)), '#f5b14c', {borderWidth:1.2, borderDash:[4,3]}),
+      cizgi('QQQ al-tut', d.equity.map(x=>pct(x.qqq)), '#5aa2ff', {borderWidth:1.2, borderDash:[2,3]})]},
     options:{responsive:true, maintainAspectRatio:false, interaction:{intersect:false, mode:'index'},
+      layout:{padding:{right:58}},
       plugins:{zoom: ZOOM, legend:{labels:{color:'#8a95ad'}},
-        tooltip:{callbacks:{label:c=>c.dataset.label+': $'+Math.round(c.parsed.y).toLocaleString('tr-TR')}}},
+        tooltip:{callbacks:{label:c=>c.dataset.label+': '+yz(c.parsed.y)}}},
       scales:{x:{ticks:{color:AXIS,maxTicksLimit:8,maxRotation:0,autoSkip:true},grid:{color:GRID}},
-              y:{type: log?'logarithmic':'linear', ticks:{color:AXIS, callback:yfmt}, grid:{color:GRID}}}}});
+              y:{ticks:{color:AXIS, callback:v=>yz(v)}, grid:{color:GRID}}}}});
 }
 
 (function(){

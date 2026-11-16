@@ -55,93 +55,156 @@ import belge_lab as B
 #
 # 2026-11-16: kullanıcı 6 Kasım dip alımıyla GERÇEK işleme başladı; kâğıt takip
 # o pozisyondan yeniden başlatıldı. 5 Kasım = karar günü, alım 6 Kasım açılışı.
-# Sermaye ve dolum fiyatı gerçek hesaptan: $3.822,67 ile ortalama $52,61.
+# Sermaye gerçek hesaptaki ilk alım tutarı: $3.822,67.
 # Eski defter (26 Mart başlangıçlı, $10.000) ~/.paper_belge5.json.bak.* içinde.
 BASLANGIC = "2026-11-05"
 SERMAYE = 3_822.67
-# Gerçek hesaptaki ortalama dolum fiyatları (gün → fiyat). Girilen gün motor
-# açılış fiyatı yerine bunu kullanır, maliyet eklemez. Girilmeyen gün = açılış.
-# Panodan (:8071 → "Gerçek alış/satış fiyatların") elle girilir; dosyada durur.
-GERCEK_DOLUM_ILK = {"2026-11-06": 52.61}
+# GERÇEK işlemler motordan AYRI tutulur (2026-11-16): kullanıcı farklı tutarlarla,
+# farklı fiyattan alıp satabilir. Kâğıt defter saf "otomatik" kalır (açılış fiyatı
+# + 5 bps); gerçek alış/satışlar panodan elle girilir ve ayrı eğri olarak çizilir.
+# Gerçek işlemler Telegram raporuna GİRMEZ (rapor abonelere de gidiyor).
+MANUEL_ILK = [{"tarih": "2026-11-06", "tur": "al", "fiyat": 52.61,
+               "adet": 3822.67 / 52.61}]
 
 
-def DOLUM_DOSYA():
-    return os.path.expanduser("~/.paper_belge5_dolum.json")
+def MANUEL_DOSYA():
+    return os.path.expanduser("~/.paper_belge5_manuel.json")
 
 
-def gercek_dolum():
-    """Elle girilmiş gerçek dolum fiyatları: {"YYYY-AA-GG": fiyat}."""
+def manuel_oku():
+    """Elle girilmiş gerçek işlemler: [{tarih, tur: al|sat, fiyat, adet}], tarih sıralı."""
     try:
-        with open(DOLUM_DOSYA(), encoding="utf-8") as fh:
-            return {str(k): float(v) for k, v in json.load(fh).items()}
+        with open(MANUEL_DOSYA(), encoding="utf-8") as fh:
+            L = json.load(fh)
     except FileNotFoundError:
-        return dict(GERCEK_DOLUM_ILK)
+        L = [dict(x) for x in MANUEL_ILK]
+    return sorted(L, key=lambda x: x["tarih"])       # kararlı: aynı günde giriş sırası
 
 
-def gercek_dolum_yaz(tarih, fiyat, acilis=None):
-    """Bir günün gerçek dolum fiyatını kaydet; `fiyat=None` kaydı siler.
+def _manuel_yaz(L):
+    gecici = MANUEL_DOSYA() + ".tmp"
+    with open(gecici, "w", encoding="utf-8") as fh:
+        json.dump(L, fh, indent=1)
+    os.replace(gecici, MANUEL_DOSYA())
 
-    `acilis`: o günün açılış fiyatı biliniyorsa yazım hatasına karşı kaba
-    kontrol (±%20). Bozuk girdi ValueError; dosya atomik yazılır."""
+
+def _manuel_dogrula(L):
+    """Sıra boyunca eldeki adet eksiye düşmemeli."""
+    adet = 0.0
+    for x in L:
+        adet += x["adet"] if x["tur"] == "al" else -x["adet"]
+        if adet < -1e-6:
+            raise ValueError(f"{x['tarih']} satışı eldeki adetten fazla")
+
+
+def manuel_ekle(tarih, tur, fiyat, tutar=None, ref=None):
+    """Gerçek bir alış/satış ekle. `tutar` dolar; satışta boşsa eldekinin TAMAMI.
+
+    `ref`: o günün bilinen fiyatı (açılış ya da son kapanış) — yazım hatasına
+    karşı ±%20 kaba kontrol. Bozuk girdi ValueError, dosyaya dokunulmaz."""
     try:
         gun = str(pd.Timestamp(str(tarih)).date())
     except Exception:
         raise ValueError("tarih YYYY-AA-GG olmalı")
     if gun != str(tarih) or gun <= BASLANGIC:
         raise ValueError(f"tarih YYYY-AA-GG biçiminde ve {BASLANGIC} sonrası olmalı")
-    gd = gercek_dolum()
-    if fiyat is None:
-        gd.pop(gun, None)
+    if tur not in ("al", "sat"):
+        raise ValueError("işlem 'al' ya da 'sat' olmalı")
+    try:
+        f = float(fiyat)
+        t = None if tutar in (None, "") else float(tutar)
+    except (TypeError, ValueError):
+        raise ValueError("fiyat ve tutar sayı olmalı")
+    if not 0 < f < 1e5:
+        raise ValueError("fiyat pozitif olmalı")
+    if ref and abs(f / float(ref) - 1) > 0.20:
+        raise ValueError(f"fiyat beklenen düzeyden (${float(ref):.2f}) %20'den "
+                         f"fazla uzak — yazım hatası olabilir")
+    L = manuel_oku()
+    if t is None:
+        if tur == "al":
+            raise ValueError("alışta tutar ($) gerekli")
+        adet = sum(x["adet"] if x["tur"] == "al" else -x["adet"]
+                   for x in L if x["tarih"] <= gun)
+        if adet <= 1e-6:
+            raise ValueError("o tarihte satılacak pozisyon yok")
     else:
-        try:
-            f = float(fiyat)
-        except (TypeError, ValueError):
-            raise ValueError("fiyat sayı olmalı")
-        if not (f > 0 and f < 1e5):
-            raise ValueError("fiyat pozitif olmalı")
-        if acilis and abs(f / float(acilis) - 1) > 0.20:
-            raise ValueError(f"fiyat beklenen düzeyden (${float(acilis):.2f}) "
-                             f"%20'den fazla uzak — yazım hatası olabilir")
-        gd[gun] = round(f, 4)
-    gecici = DOLUM_DOSYA() + ".tmp"
-    with open(gecici, "w", encoding="utf-8") as fh:
-        json.dump(dict(sorted(gd.items())), fh, indent=1)
-    os.replace(gecici, DOLUM_DOSYA())
-    return gd
-
-
-def dolum_listesi(r, d):
-    """Pano: motorun her dolumu + bekleyen emir; gerçek fiyat girilmiş mi.
-
-    Satır: {tarih, tur, fiyat, gercek, acilis, bekliyor}. `fiyat` defterde
-    kullanılan fiyattır (gerçek girildiyse o, yoksa açılış)."""
-    gd = gercek_dolum()
-    op = d["tqqq"]["open"]
-
-    def ac(gun):
-        t = pd.Timestamp(gun)
-        return round(float(op.loc[t]), 2) if t in op.index else None
-
-    satir = {}
-    for t in r["trades"] + ([r["acik"]] if r["acik"] else []):
-        satir[t["giris"]] = {"tarih": t["giris"], "tur": "alım",
-                             "fiyat": t["giris_fiyat"]}
-        if not str(t["cikis"]).startswith("AÇIK"):
-            satir[t["cikis"]] = {"tarih": t["cikis"], "fiyat": t["cikis_fiyat"],
-                                 "tur": "yarım satış" if t["pay"] < 1 else "satış"}
-    L = [{**s, "gercek": gd.get(g), "acilis": ac(g), "bekliyor": False}
-         for g, s in sorted(satir.items())]
-    emir = r.get("bekleyen") or []
-    if emir:
-        son = r["calendar"][-1]
-        ileri = nyse_gunleri(str((son + pd.Timedelta(days=1)).date()),
-                             str((son + pd.Timedelta(days=10)).date()))
-        g = str(pd.Timestamp(ileri[0]).date())
-        tur = ("alım" if emir[0]["tur"] == "al" else
-               "satış" if any(e["tur"] == "cikis" for e in emir) else "yarım satış")
-        L.append({"tarih": g, "tur": tur, "fiyat": None, "gercek": gd.get(g),
-                  "acilis": None, "bekliyor": True})
+        if t <= 0:
+            raise ValueError("tutar pozitif olmalı")
+        adet = t / f
+    L = sorted(L + [{"tarih": gun, "tur": tur, "fiyat": round(f, 4), "adet": adet}],
+               key=lambda x: x["tarih"])
+    _manuel_dogrula(L)
+    _manuel_yaz(L)
     return L
+
+
+def manuel_sil(i):
+    """`manuel_oku()` sırasındaki i. işlemi sil."""
+    L = manuel_oku()
+    if not (isinstance(i, int) and 0 <= i < len(L)):
+        raise ValueError("silinecek işlem bulunamadı")
+    L = L[:i] + L[i + 1:]
+    _manuel_dogrula(L)
+    _manuel_yaz(L)
+    return L
+
+
+def manuel_hesap(islemler, kapanis, cal):
+    """Gerçek işlemlerin eğrisi ve kâr/zararı.
+
+    `seri`: cal'ın her günü için {date, pct, deger, adet}. pct = zaman ağırlıklı
+    getiri: tutarlar farklı olsa da otomatik ve al-tut ile kıyaslanabilir
+    (pozisyon yokken %0 işler, nakde faiz sayılmaz). `islemler`: her satışın
+    ortalama maliyete göre kârı. Barı henüz gelmemiş günün işlemi tabloda ve
+    özette görünür, eğriye barı gelince girer."""
+    gunluk = {}
+    for x in islemler:
+        gunluk.setdefault(x["tarih"], []).append(x)
+    # Zaman ağırlıklı getiri = pozisyon taşınırken fiyat oranlarının zinciri.
+    # Değerleme noktaları: her işlemin kendi fiyatı ve her günün kapanışı; böylece
+    # gün içinde eklenen para o günün önceki hareketini sulandırmaz.
+    adet, cum, ref, seri = 0.0, 1.0, None, []
+    for d in cal:
+        k = float(kapanis.loc[d])
+        for x in gunluk.get(str(d.date()), []):
+            if adet > 1e-9 and ref:
+                cum *= x["fiyat"] / ref
+            adet += x["adet"] if x["tur"] == "al" else -x["adet"]
+            adet = max(adet, 0.0)
+            ref = x["fiyat"]
+        if adet > 1e-9 and ref:
+            cum *= k / ref
+        ref = k
+        seri.append({"date": str(d.date()), "pct": round((cum - 1) * 100, 4),
+                     "deger": round(adet * k, 2), "adet": round(adet, 6)})
+
+    adet = ort = gercek = 0.0
+    tablo = []
+    for i, x in enumerate(islemler):
+        s = {"i": i, "tarih": x["tarih"], "tur": x["tur"], "fiyat": x["fiyat"],
+             "adet": round(x["adet"], 6), "tutar": round(x["adet"] * x["fiyat"], 2),
+             "kar": None, "kar_pct": None,
+             "bekliyor": pd.Timestamp(x["tarih"]) > cal[-1]}
+        if x["tur"] == "al":
+            ort = (adet * ort + x["adet"] * x["fiyat"]) / (adet + x["adet"])
+            adet += x["adet"]
+        else:
+            s["kar"] = round(x["adet"] * (x["fiyat"] - ort), 2)
+            s["kar_pct"] = round((x["fiyat"] / ort - 1) * 100, 2) if ort else None
+            gercek += s["kar"]
+            adet = max(adet - x["adet"], 0.0)
+        s["ort_maliyet"] = round(ort, 4)
+        tablo.append(s)
+    son_k = float(kapanis.loc[cal[-1]])
+    acik = adet * (son_k - ort) if adet > 1e-6 else 0.0
+    return {"seri": seri, "islemler": tablo,
+            "ozet": {"adet": round(adet, 6), "ort_maliyet": round(ort, 4) if adet > 1e-6 else None,
+                     "fiyat": round(son_k, 2), "deger": round(adet * son_k, 2),
+                     "acik_kar": round(acik, 2),
+                     "acik_pct": round((son_k / ort - 1) * 100, 2) if adet > 1e-6 else None,
+                     "gercek_kar": round(gercek, 2), "toplam_kar": round(gercek + acik, 2),
+                     "pct": seri[-1]["pct"] if seri else 0.0}}
 
 
 def defter_yaz(r, m):
@@ -430,8 +493,7 @@ def kos(bitis=None, yenile=True, bas=None):
         nakit = nakit.copy()
         nakit[nakit.index <= pd.Timestamp(BASLANGIC)] = 0.0
     r = mot.backtest(d["qqq"], d["tqqq"], reg["score"], nakit,
-                     start=bas or BASLANGIC, end=son, capital=SERMAYE,
-                     gercek_dolum=gercek_dolum(), **_y()["kw"])
+                     start=bas or BASLANGIC, end=son, capital=SERMAYE, **_y()["kw"])
     m = mot.stats(r["equity"], r["trades"], r["acik"], r["exposure"], SERMAYE, r)
     return d, reg, r, m
 

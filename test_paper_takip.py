@@ -426,36 +426,53 @@ def test_genc_dusus_satiri_uyari_yokken_de_gorunur():
     assert "24" in s and "yalnız bilgi" in s
 
 
-# ---- gerçek dolum fiyatları: elle giriş (2026-11-16) ----------------------
+# ---- gerçek (manuel) işlemler: motordan ayrı (2026-11-16) -----------------
 
-def test_gercek_dolum_yaz_oku_sil(tmp_path, monkeypatch):
-    monkeypatch.setattr(P, "DOLUM_DOSYA", lambda: str(tmp_path / "dolum.json"))
-    assert P.gercek_dolum() == P.GERCEK_DOLUM_ILK          # dosya yokken tohum
-    gd = P.gercek_dolum_yaz("2026-11-16", "57.4", acilis=57.0)
-    assert gd["2026-11-16"] == 57.4 and gd["2026-11-06"] == 52.61
-    assert P.gercek_dolum() == gd
-    assert "2026-11-16" not in P.gercek_dolum_yaz("2026-11-16", None)
+def _manuel_tmp(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "MANUEL_DOSYA", lambda: str(tmp_path / "manuel.json"))
 
 
-@pytest.mark.parametrize("tarih,fiyat,acilis", [
-    ("16.11.2026", 57.4, None),      # biçim
-    ("2026-11-01", 57.4, None),      # başlangıçtan önce
-    ("2026-11-16", "abc", None),     # sayı değil
-    ("2026-11-16", -1, None),        # negatif
-    ("2026-11-16", 5.74, 57.0),      # virgül kayması: açılıştan %90 uzak
+def test_manuel_ekle_sil(tmp_path, monkeypatch):
+    _manuel_tmp(tmp_path, monkeypatch)
+    assert len(P.manuel_oku()) == 1                        # dosya yokken tohum
+    L = P.manuel_ekle("2026-11-10", "al", "56", "1120", ref=56.0)
+    assert abs(L[-1]["adet"] - 20.0) < 1e-9
+    L = P.manuel_ekle("2026-11-16", "sat", 57.4, None, ref=57.68)   # tamamı
+    assert abs(L[-1]["adet"] - (3822.67 / 52.61 + 20.0)) < 1e-9
+    assert len(P.manuel_sil(2)) == 2 and len(P.manuel_oku()) == 2
+
+
+@pytest.mark.parametrize("tarih,tur,fiyat,tutar,ref", [
+    ("16.11.2026", "sat", 57.4, None, None),     # biçim
+    ("2026-11-01", "al", 57.4, 100, None),       # başlangıçtan önce
+    ("2026-11-16", "al", "abc", 100, None),      # sayı değil
+    ("2026-11-16", "al", 57.4, None, None),      # alışta tutar yok
+    ("2026-11-16", "sat", 5.74, None, 57.0),     # virgül kayması
+    ("2026-11-16", "sat", 57.4, 99999, None),    # eldekinden fazla
+    ("2026-11-05", "tut", 57.4, 100, None),      # tür
 ])
-def test_gercek_dolum_bozuk_girdiyi_reddeder(tmp_path, monkeypatch, tarih, fiyat, acilis):
-    monkeypatch.setattr(P, "DOLUM_DOSYA", lambda: str(tmp_path / "dolum.json"))
+def test_manuel_bozuk_girdiyi_reddeder(tmp_path, monkeypatch, tarih, tur, fiyat, tutar, ref):
+    _manuel_tmp(tmp_path, monkeypatch)
     with pytest.raises(ValueError):
-        P.gercek_dolum_yaz(tarih, fiyat, acilis=acilis)
-    assert not (tmp_path / "dolum.json").exists()
+        P.manuel_ekle(tarih, tur, fiyat, tutar, ref=ref)
+    assert not (tmp_path / "manuel.json").exists()
 
 
-def test_gercek_dolum_motorda_acilisin_yerine_gecer(tmp_path, monkeypatch):
-    monkeypatch.setattr(P, "DOLUM_DOSYA", lambda: str(tmp_path / "dolum.json"))
-    P.gercek_dolum_yaz("2026-11-06", 50.0)
+def test_manuel_hesap_getiri_tutardan_bagimsiz():
+    """Farklı tutarlarla alınsa da yüzde eğrisi fiyat hareketini izler."""
+    cal = pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"])
+    k = pd.Series([100.0, 100.0, 110.0, 121.0], index=cal)
+    isl = [{"tarih": "2026-01-06", "tur": "al", "fiyat": 100.0, "adet": 10.0},
+           {"tarih": "2026-01-07", "tur": "al", "fiyat": 110.0, "adet": 90.0},
+           {"tarih": "2026-01-08", "tur": "sat", "fiyat": 121.0, "adet": 100.0}]
+    h = P.manuel_hesap(isl, k, cal)
+    assert [x["pct"] for x in h["seri"]] == [0.0, 0.0, 10.0, 21.0]
+    sat = h["islemler"][-1]                       # ort. maliyet (1000+9900)/100 = 109
+    assert sat["kar"] == 1200.0 and sat["kar_pct"] == round((121 / 109 - 1) * 100, 2)
+    assert h["ozet"]["adet"] == 0 and h["ozet"]["toplam_kar"] == 1200.0
+
+
+def test_kagit_defter_saf_otomatik_kalir():
+    """Gerçek işlemler motoru etkilemez: kâğıt alım açılış fiyatından."""
     d, reg, r, m = P.kos(yenile=False, bitis="2026-11-13")
-    assert r["acik"]["giris_fiyat"] == 50.0
-    assert abs(r["son_durum"]["hisse"] - P.SERMAYE / 50.0) < 1e-6   # maliyetsiz
-    satir = [x for x in P.dolum_listesi(r, d) if x["tarih"] == "2026-11-06"][0]
-    assert satir["gercek"] == 50.0 and satir["tur"] == "alım"
+    assert r["acik"]["giris_fiyat"] == round(float(d["tqqq"]["open"].loc["2026-11-06"]), 4)
