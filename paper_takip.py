@@ -61,7 +61,99 @@ BASLANGIC = "2026-11-05"
 SERMAYE = 3_822.67
 # Gerçek hesaptaki ortalama dolum fiyatları (gün → fiyat). Girilen gün motor
 # açılış fiyatı yerine bunu kullanır, maliyet eklemez. Girilmeyen gün = açılış.
-GERCEK_DOLUM = {"2026-11-06": 52.61}
+# Panodan (:8071 → "Gerçek alış/satış fiyatların") elle girilir; dosyada durur.
+GERCEK_DOLUM_ILK = {"2026-11-06": 52.61}
+
+
+def DOLUM_DOSYA():
+    return os.path.expanduser("~/.paper_belge5_dolum.json")
+
+
+def gercek_dolum():
+    """Elle girilmiş gerçek dolum fiyatları: {"YYYY-AA-GG": fiyat}."""
+    try:
+        with open(DOLUM_DOSYA(), encoding="utf-8") as fh:
+            return {str(k): float(v) for k, v in json.load(fh).items()}
+    except FileNotFoundError:
+        return dict(GERCEK_DOLUM_ILK)
+
+
+def gercek_dolum_yaz(tarih, fiyat, acilis=None):
+    """Bir günün gerçek dolum fiyatını kaydet; `fiyat=None` kaydı siler.
+
+    `acilis`: o günün açılış fiyatı biliniyorsa yazım hatasına karşı kaba
+    kontrol (±%20). Bozuk girdi ValueError; dosya atomik yazılır."""
+    try:
+        gun = str(pd.Timestamp(str(tarih)).date())
+    except Exception:
+        raise ValueError("tarih YYYY-AA-GG olmalı")
+    if gun != str(tarih) or gun <= BASLANGIC:
+        raise ValueError(f"tarih YYYY-AA-GG biçiminde ve {BASLANGIC} sonrası olmalı")
+    gd = gercek_dolum()
+    if fiyat is None:
+        gd.pop(gun, None)
+    else:
+        try:
+            f = float(fiyat)
+        except (TypeError, ValueError):
+            raise ValueError("fiyat sayı olmalı")
+        if not (f > 0 and f < 1e5):
+            raise ValueError("fiyat pozitif olmalı")
+        if acilis and abs(f / float(acilis) - 1) > 0.20:
+            raise ValueError(f"fiyat beklenen düzeyden (${float(acilis):.2f}) "
+                             f"%20'den fazla uzak — yazım hatası olabilir")
+        gd[gun] = round(f, 4)
+    gecici = DOLUM_DOSYA() + ".tmp"
+    with open(gecici, "w", encoding="utf-8") as fh:
+        json.dump(dict(sorted(gd.items())), fh, indent=1)
+    os.replace(gecici, DOLUM_DOSYA())
+    return gd
+
+
+def dolum_listesi(r, d):
+    """Pano: motorun her dolumu + bekleyen emir; gerçek fiyat girilmiş mi.
+
+    Satır: {tarih, tur, fiyat, gercek, acilis, bekliyor}. `fiyat` defterde
+    kullanılan fiyattır (gerçek girildiyse o, yoksa açılış)."""
+    gd = gercek_dolum()
+    op = d["tqqq"]["open"]
+
+    def ac(gun):
+        t = pd.Timestamp(gun)
+        return round(float(op.loc[t]), 2) if t in op.index else None
+
+    satir = {}
+    for t in r["trades"] + ([r["acik"]] if r["acik"] else []):
+        satir[t["giris"]] = {"tarih": t["giris"], "tur": "alım",
+                             "fiyat": t["giris_fiyat"]}
+        if not str(t["cikis"]).startswith("AÇIK"):
+            satir[t["cikis"]] = {"tarih": t["cikis"], "fiyat": t["cikis_fiyat"],
+                                 "tur": "yarım satış" if t["pay"] < 1 else "satış"}
+    L = [{**s, "gercek": gd.get(g), "acilis": ac(g), "bekliyor": False}
+         for g, s in sorted(satir.items())]
+    emir = r.get("bekleyen") or []
+    if emir:
+        son = r["calendar"][-1]
+        ileri = nyse_gunleri(str((son + pd.Timedelta(days=1)).date()),
+                             str((son + pd.Timedelta(days=10)).date()))
+        g = str(pd.Timestamp(ileri[0]).date())
+        tur = ("alım" if emir[0]["tur"] == "al" else
+               "satış" if any(e["tur"] == "cikis" for e in emir) else "yarım satış")
+        L.append({"tarih": g, "tur": tur, "fiyat": None, "gercek": gd.get(g),
+                  "acilis": None, "bekliyor": True})
+    return L
+
+
+def defter_yaz(r, m):
+    """Canlı defteri motor çıktısıyla yaz (günlük koşu ve pano aynı biçim)."""
+    json.dump({"guncelleme": datetime.now().isoformat(),
+               "baslangic": BASLANGIC, "sermaye": SERMAYE,
+               "son_bar": str(r["calendar"][-1].date()),
+               "metrics": {k: (None if m.get(k) is None else float(m[k]))
+                           for k in ("roi", "cagr", "maxdd", "son", "piyasada",
+                                     "ort_pozisyon", "faiz", "maliyet", "dengeleme")},
+               "trades": r["trades"], "acik": r["acik"]},
+              open(DEFTER(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 TG = "https://api.telegram.org/bot{tok}/{method}"
 
 # Takip edilebilir yöntemler. `kw` motorun backtest çağrısına geçer.
@@ -339,7 +431,7 @@ def kos(bitis=None, yenile=True, bas=None):
         nakit[nakit.index <= pd.Timestamp(BASLANGIC)] = 0.0
     r = mot.backtest(d["qqq"], d["tqqq"], reg["score"], nakit,
                      start=bas or BASLANGIC, end=son, capital=SERMAYE,
-                     gercek_dolum=GERCEK_DOLUM, **_y()["kw"])
+                     gercek_dolum=gercek_dolum(), **_y()["kw"])
     m = mot.stats(r["equity"], r["trades"], r["acik"], r["exposure"], SERMAYE, r)
     return d, reg, r, m
 
@@ -1662,14 +1754,7 @@ def main():
     if a.tarih or a.genc_duyuru:        # geç rapor / duyuru canlı defteri ezmez
         return
     if not sorun:                       # yalnız çakışma yokken deftere yaz
-        json.dump({"guncelleme": datetime.now().isoformat(),
-                   "baslangic": BASLANGIC, "sermaye": SERMAYE,
-                   "son_bar": str(r["calendar"][-1].date()),
-                   "metrics": {k: (None if m.get(k) is None else float(m[k]))
-                               for k in ("roi", "cagr", "maxdd", "son", "piyasada",
-                                         "ort_pozisyon", "faiz", "maliyet", "dengeleme")},
-                   "trades": r["trades"], "acik": r["acik"]},
-                  open(DEFTER(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        defter_yaz(r, m)
 
 
 

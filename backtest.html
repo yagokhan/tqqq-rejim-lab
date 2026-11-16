@@ -147,6 +147,8 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
       <div style="height:260px;position:relative;"><canvas id="pp-skor-chart"></canvas></div>
     </div>
 
+    <div class="card" id="pp-dolum-kart" title="Gerçek hesabında gerçekleşen ORTALAMA alış/satış fiyatı. Girdiğin gün defter açılış fiyatı yerine bunu kullanır ve o işleme ayrıca maliyet eklemez. Boş bırakılan gün açılış fiyatıyla (+5 bps) hesaplanır."><div class="kicker" style="margin-bottom:8px;">Gerçek alış / satış fiyatların</div><div id="pp-dolum"></div></div>
+
     <div class="card" id="pp-giris-kart" title="Yeniden alım için iki yol ve her şartın bugünkü durumu. Şartlar motordan okunur, Telegram mesajıyla aynı kaynaktır."><div class="kicker" id="pp-giris-baslik" style="margin-bottom:8px;">Yeniden alım için ne lazım</div><div id="pp-giris"></div></div>
 
     <div class="card" id="pp-cikis-kart" title="Açık pozisyon hangi kuralla kapanır ve o kural bugün ne kadar uzakta. Kurallar motordan okunur; dip ve normal pozisyonun kuralları farklıdır."><div class="kicker" style="margin-bottom:8px;">Çıkış kriterleri — açık pozisyon</div><div id="pp-cikis"></div></div>
@@ -366,6 +368,21 @@ function showTab(t){
 // başlangıç. Burada hiçbir sayı yeniden hesaplanmaz, yalnız gösterilir.
 let PAPER_VERI = null, ppChart = null;
 
+async function dolumKaydet(tarih, deger){
+  const msg = $('pp-dolum-msg');
+  const fiyat = deger === null ? null : parseFloat(String(deger).replace(',', '.'));
+  if(deger !== null && !(fiyat > 0)){ msg.innerHTML = '<span class="neg">Geçerli bir fiyat yaz.</span>'; return; }
+  msg.textContent = 'kaydediliyor…';
+  try{
+    const res = await fetch('/api/dolum', {method:'POST', headers:{'Content-Type':'application/json'},
+                                           body: JSON.stringify({tarih, fiyat})});
+    const j = await res.json();
+    if(!res.ok){ msg.innerHTML = `<span class="neg">${escH(j.error||'kaydedilemedi')}</span>`; return; }
+    await loadPaper(false);
+    $('pp-dolum-msg').innerHTML = `<span class="pos">${tarih} ${fiyat===null?'silindi':'kaydedildi: $'+fiyat}</span>`;
+  }catch(e){ msg.innerHTML = `<span class="neg">${escH(String(e))}</span>`; }
+}
+
 async function loadPaper(yenile){
   const b = $('pp-yenile');
   if(b){ b.disabled = true; b.textContent = yenile ? 'İndiriliyor…' : 'Yükleniyor…'; }
@@ -487,6 +504,29 @@ function renderPaper(d){
       + `</div>`;
   } else {
     $('pp-pozisyon').innerHTML = '<div class="kicker">💵 NAKİTTE — açık pozisyon yok</div>';
+  }
+
+  // ── gerçek alış/satış fiyatları (elle giriş) ──
+  {
+    const dl = d.dolumlar || [];
+    $('pp-dolum').innerHTML =
+      `<div style="font-size:12.5px;margin-bottom:8px;">Gerçekleşen <b>ortalama fiyatını</b> yaz, Kaydet'e bas: `
+      + `defter o günü açılış fiyatı yerine senin fiyatınla hesaplar. Boş bırakırsan açılış fiyatı kullanılır.</div>`
+      + `<table style="font-size:12px;"><thead><tr><th>gün</th><th>işlem</th><th>açılış</th>`
+      + `<th>defterde</th><th>gerçek fiyatın</th><th></th></tr></thead><tbody>`
+      + dl.map((x,i) => `<tr><td class="mono">${x.tarih}</td>`
+        + `<td>${x.tur==='alım'?'🟢':'🔴'} ${x.tur}${x.bekliyor?' <span class="muted">(bekliyor)</span>':''}</td>`
+        + `<td class="mono">${x.acilis!=null?'$'+F(x.acilis):'—'}</td>`
+        + `<td class="mono">${x.fiyat!=null?'$'+F(x.fiyat):'—'} ${x.gercek!=null?'<span class="pos">gerçek</span>':(x.bekliyor?'':'<span class="muted">açılış</span>')}</td>`
+        + `<td><input id="pp-dolum-f${i}" type="number" step="0.01" min="0" inputmode="decimal" `
+        + `value="${x.gercek!=null?x.gercek:''}" placeholder="örn. 57.40" style="width:96px;"></td>`
+        + `<td style="white-space:nowrap;"><button class="btn" style="padding:3px 9px;font-size:11px;" `
+        + `onclick="dolumKaydet('${x.tarih}', document.getElementById('pp-dolum-f${i}').value)">Kaydet</button>`
+        + (x.gercek!=null ? ` <button class="btn" style="padding:3px 9px;font-size:11px;" `
+          + `onclick="dolumKaydet('${x.tarih}', null)">Sil</button>` : '') + `</td></tr>`).join('')
+      + `</tbody></table><div id="pp-dolum-msg" class="muted" style="font-size:12px;margin-top:6px;"></div>`
+      + (dl.some(x => x.bekliyor) ? `<div class="muted" style="font-size:11px;margin-top:4px;">`
+        + `"Bekliyor" satırı bugünkü emirdir: fiyatını şimdi girebilirsin, gece o günün verisi gelince deftere işlenir.</div>` : '');
   }
 
   // ── girişe uzaklık (yalnız nakitteyken) ──

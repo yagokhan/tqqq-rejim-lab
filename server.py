@@ -426,6 +426,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.handle_belge()
         if self.path.startswith("/api/deney"):
             return self.handle_makro(macro_set="deney")
+        if self.path.startswith("/api/dolum"):
+            return self.handle_dolum()
         self.send_json(404, {"error": "not found"})
 
     def do_OPTIONS(self):
@@ -435,6 +437,36 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
+
+    # ---- /api/dolum ----  gerçek hesaptaki alış/satış fiyatını elle gir
+    def handle_dolum(self):
+        """{"tarih": "YYYY-AA-GG", "fiyat": 52.61} kaydeder; fiyat null → siler.
+
+        Kayıttan sonra defter yeni fiyatla yeniden yazılır (eskisi .bak'a):
+        yoksa gece koşusu kapanmış işlemin fiyatı değişti diye defteri dondurur."""
+        try:
+            import shutil
+            import pandas as pd
+            import paper_takip as P
+            n = int(self.headers.get("Content-Length", "0"))
+            g = json.loads(self.rfile.read(n) or b"{}")
+            d = P.veri_yukle(False)
+            op = d["tqqq"]["open"]
+            t = pd.Timestamp(str(g.get("tarih")))
+            # Bugünkü emrin barı henüz yok: kaba kontrol son kapanışa göre yapılır.
+            acilis = (float(op.loc[t]) if t in op.index
+                      else float(d["tqqq"]["close"].iloc[-1]))
+            gd = P.gercek_dolum_yaz(g.get("tarih"), g.get("fiyat"), acilis=acilis)
+            d, reg, r, m = P.kos(yenile=False)
+            if os.path.exists(P.DEFTER()):
+                shutil.copy2(P.DEFTER(), P.DEFTER() + ".bak."
+                             + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+            P.defter_yaz(r, m)
+            self.send_json(200, {"ok": True, "dolum": gd})
+        except ValueError as e:
+            self.send_json(400, {"error": str(e)})
+        except Exception as e:
+            self.send_json(500, {"error": str(e)})
 
     # ---- /api/sarkac ----  🔔 Sarkaç-14: QQQ RSI salınımıyla TQQQ al-sat
     def handle_sarkac(self):
@@ -674,6 +706,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "cikis": P.cikis_kriterleri(d, r), # çıkış kuralları + mesafeler
                 "giris": P.giris_kriterleri(d, reg, r),  # nakitteyken giriş uzaklığı
                 "emir": r.get("bekleyen") or [],   # sonraki açılışta dolacak emir
+                "dolumlar": P.dolum_listesi(r, d),  # gerçek alış/satış fiyatları
                 "skor": P.skor_detayi(d, reg, r),  # rejim skoru açılımı
                 "bench": {"tqqq_roi": _f(100 * (float(tq.iloc[-1]) / t0 - 1)),
                           "qqq_roi": _f(100 * (float(qc.iloc[-1]) / q0 - 1))},

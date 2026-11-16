@@ -424,3 +424,38 @@ def test_yayin_sahip_hatasi_gizlenmez(tmp_path, monkeypatch):
 def test_genc_dusus_satiri_uyari_yokken_de_gorunur():
     s = P.genc_dusus_satiri(_genc("yok", zirve_yasi=24))
     assert "24" in s and "yalnız bilgi" in s
+
+
+# ---- gerçek dolum fiyatları: elle giriş (2026-11-16) ----------------------
+
+def test_gercek_dolum_yaz_oku_sil(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "DOLUM_DOSYA", lambda: str(tmp_path / "dolum.json"))
+    assert P.gercek_dolum() == P.GERCEK_DOLUM_ILK          # dosya yokken tohum
+    gd = P.gercek_dolum_yaz("2026-11-16", "57.4", acilis=57.0)
+    assert gd["2026-11-16"] == 57.4 and gd["2026-11-06"] == 52.61
+    assert P.gercek_dolum() == gd
+    assert "2026-11-16" not in P.gercek_dolum_yaz("2026-11-16", None)
+
+
+@pytest.mark.parametrize("tarih,fiyat,acilis", [
+    ("16.11.2026", 57.4, None),      # biçim
+    ("2026-11-01", 57.4, None),      # başlangıçtan önce
+    ("2026-11-16", "abc", None),     # sayı değil
+    ("2026-11-16", -1, None),        # negatif
+    ("2026-11-16", 5.74, 57.0),      # virgül kayması: açılıştan %90 uzak
+])
+def test_gercek_dolum_bozuk_girdiyi_reddeder(tmp_path, monkeypatch, tarih, fiyat, acilis):
+    monkeypatch.setattr(P, "DOLUM_DOSYA", lambda: str(tmp_path / "dolum.json"))
+    with pytest.raises(ValueError):
+        P.gercek_dolum_yaz(tarih, fiyat, acilis=acilis)
+    assert not (tmp_path / "dolum.json").exists()
+
+
+def test_gercek_dolum_motorda_acilisin_yerine_gecer(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "DOLUM_DOSYA", lambda: str(tmp_path / "dolum.json"))
+    P.gercek_dolum_yaz("2026-11-06", 50.0)
+    d, reg, r, m = P.kos(yenile=False, bitis="2026-11-13")
+    assert r["acik"]["giris_fiyat"] == 50.0
+    assert abs(r["son_durum"]["hisse"] - P.SERMAYE / 50.0) < 1e-6   # maliyetsiz
+    satir = [x for x in P.dolum_listesi(r, d) if x["tarih"] == "2026-11-06"][0]
+    assert satir["gercek"] == 50.0 and satir["tur"] == "alım"
