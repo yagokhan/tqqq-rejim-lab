@@ -277,8 +277,8 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
       }
       ok(!(store['errbox'].textContent || ''), `hata kutusu doldu: ${store['errbox'].textContent}`);
       // pano ile Telegram AYNI motordan beslenir: başlangıç ve defter uyuşmalı
-      ok(pd.baslangic === '2026-03-26', `başlangıç ${pd.baslangic} (2026-03-26 olmalı)`);
-      ok(pd.trades.length && pd.trades[0].entry_date === '2026-03-27', 'ilk işlem girişi 2026-03-27 olmalı');
+      ok(pd.baslangic === '2026-11-05', `başlangıç ${pd.baslangic} (2026-11-05 olmalı)`);
+      ok(pd.trades.length && pd.trades[0].entry_date === '2026-11-06', 'ilk işlem girişi 2026-11-06 olmalı');
       // Satıra tıklama yolu: açık pozisyonun exit_date'i "AÇIK (…)" biçiminde,
       // düz `new Date()` bunu Invalid time value yapardı.
       for (let i = 0; i < pd.trades.length; i++) {
