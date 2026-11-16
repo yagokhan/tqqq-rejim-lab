@@ -13,7 +13,7 @@
 const fs = require('fs'), vm = require('vm'), cp = require('child_process'), path = require('path');
 const PORT = process.env.PORT || '8060';
 const HTML = path.join(__dirname, 'backtest.html');
-const YONTEMLER = ['usta', 'belge', 'makro', 'deney', 'rejim', 'sarkac'];
+const YONTEMLER = ['belge'];
 
 const html = fs.readFileSync(HTML, 'utf8');
 const js = [...html.matchAll(/<script(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n');
@@ -151,6 +151,9 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     const cfg = store['bt-cfgline'].textContent || '';
     const met = store['bt-metrics'].innerHTML || '';
     const tbl = store['bt-trades'].innerHTML || '';
+    const poz = store['bt-pozisyonlar'].innerHTML || '';
+    ok((poz.match(/<tr/g) || []).length === (d.pozisyonlar || []).length + 1 && poz.includes('Giriş koşulları'),
+       `${y}: pozisyon detay tablosu eksik`);
     ok(cfg.length > 0, `${y}: başlık satırı boş`);
     ok(met.length > 0, `${y}: metrik kartları boş`);
     ok((tbl.match(/>Maks kâr</g) || []).length === 1 &&
@@ -218,7 +221,19 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
       ok((store['pp-metrics'].innerHTML || '').includes('Portföy'), 'metrik kartları boş');
       ok((store['pp-sinyal'].innerHTML || '').includes('rejim skoru'), 'sinyal kutusu boş');
       // Çıkış kriterleri: kural sayısı veriyle uyuşmalı, en yakın tetik görünmeli
-      ok(pd.cikis && Array.isArray(pd.cikis.kurallar), '/api/paper içinde cikis yok');
+      const sd = store['pp-skor-detay'].innerHTML || '';
+      for (const f of pd.skor.faktorler) ok(sd.includes(f.olcum), `skor kartında ölçüm yok: ${f.ad}`);
+      // Pozisyon varsa çıkış, nakitteyse giriş kartı dolu olmalı (ikisi birden değil)
+      ok(!!pd.cikis !== !!pd.giris || (pd.giris && pd.giris.onizleme), 'cikis ve giris aynı anda dolu/boş');
+      if (pd.giris) for (const g of pd.giris.gruplar) for (const k of g.kosullar) ok((store['pp-giris'].innerHTML||'').includes(k.cumle), `düz cümle kartta yok: ${k.ad}`);
+      if (pd.giris) {
+        const gh = store['pp-giris'].innerHTML || '';
+        for (const g of pd.giris.gruplar) {
+          ok(gh.includes(g.ad), `giriş yolu kartta yok: ${g.ad}`);
+          for (const k of g.kosullar) ok(gh.includes(k.ad), `giriş şartı kartta yok: ${k.ad}`);
+        }
+        ok(gh.includes('class="ax"'), 'giriş kartında eksen yok');
+      }
       if (pd.cikis) {
         const ch = store['pp-cikis'].innerHTML || '';
         for (const k of pd.cikis.kurallar)
@@ -263,7 +278,7 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
       ok(!(store['errbox'].textContent || ''), `hata kutusu doldu: ${store['errbox'].textContent}`);
       // pano ile Telegram AYNI motordan beslenir: başlangıç ve defter uyuşmalı
       ok(pd.baslangic === '2026-03-26', `başlangıç ${pd.baslangic} (2026-03-26 olmalı)`);
-      ok(pd.acik && pd.acik.giris === '2026-03-27', `açık pozisyon girişi ${pd.acik && pd.acik.giris}`);
+      ok(pd.trades.length && pd.trades[0].entry_date === '2026-03-27', 'ilk işlem girişi 2026-03-27 olmalı');
       // Satıra tıklama yolu: açık pozisyonun exit_date'i "AÇIK (…)" biçiminde,
       // düz `new Date()` bunu Invalid time value yapardı.
       for (let i = 0; i < pd.trades.length; i++) {
@@ -298,13 +313,17 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     ok(!cd.error, `/api/canli hatası: ${cd.error || ''}`);
 
     await canliAyariGetir();
-    // Panonun varsayılanı canlıdan farklı olmalı (varsayılan Cuma okuması)
+    // 2026-11-09: panonun varsayılanı CANLI ayardır (her günün kapanışı);
+    // açılışta hiç fark olmamalı.
+    const varsayilan = canliFarklar();
+    ok(Array.isArray(varsayilan), 'canliFarklar() dizi döndürmedi');
+    ok(varsayilan.length === 0, `varsayılan ayar canlıdan farklı: `
+       + varsayilan.map(x => x.ad).join(', '));
+    // Rozet gerçek farkı yakalamalı: okumayı elle Cuma kapanışına çevir.
+    $('blWmode').value = 'closed';
     const oncesi = canliFarklar();
-    ok(Array.isArray(oncesi), 'canliFarklar() dizi döndürmedi');
-    // Panonun varsayılanı 'Cuma kapanışı', canlı 'her günün kapanışı' →
-    // en az bu fark görünmeli. Sahte fark üretmediğimizden emin olmak için
-    // farkın SADECE gerçek olanları içerdiğini de sınıyoruz.
-    ok(oncesi.length > 0, 'varsayılan ayar canlıyla aynı görünüyor — rozet işe yaramaz');
+    canliRozet();                      // tarayıcıda 'change' olayı çağırır
+    ok(oncesi.length > 0, 'ayar değişti ama fark görünmüyor — rozet işe yaramaz');
     ok(oncesi.some(x => x.ad.includes('haftalık RSI')),
        `beklenen fark (haftalık RSI okuması) yok: ${oncesi.map(x => x.ad).join(', ')}`);
     ok((store['bl-canli-durum'].innerHTML || '').includes('FARKLI'),
@@ -325,16 +344,6 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
       ok(pay[k] === v, `profil sonrası ${k}=${JSON.stringify(pay[k])}, beklenen ${JSON.stringify(v)}`);
     console.log(`  ✓ ${cd.emoji} ${cd.yontem} · ${Object.keys(cd.kontrol).length} ayar · `
       + `varsayılanda ${oncesi.length} fark, yüklendikten sonra 0`);
-  }
-
-  console.log('\nPanel görünürlüğü:');
-  const paneller = YONTEMLER.map(y => y + '-params');
-  for (const y of YONTEMLER) {
-    store['method'].value = y;
-    onMethodChange();
-    const gorunen = paneller.filter(id => store[id] && store[id].style.display === '');
-    ok(gorunen.length === 1 && gorunen[0] === y + '-params', `${y}: panel ${gorunen.join(',') || 'yok'}`);
-    console.log(`  ${y.padEnd(7)} → ${gorunen.join(', ') || '(yok)'}`);
   }
 
   // Backtest sekmesine dön: kart geri taşınmalı (çift yönlü sınav).

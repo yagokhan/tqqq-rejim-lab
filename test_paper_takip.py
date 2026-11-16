@@ -5,6 +5,7 @@ geriye hiçbir şey kalmadı — pano `{"error": "QQQ: fiyat verisi boş"}` dön
 Veri kaynağı ne olursa olsun, tazeleme başarısız olduğunda elde dünkü veri
 KALMALI: bir bar bayat olmak, hiç veri olmamasından iyidir.
 """
+import json
 import os
 import re
 import sys
@@ -149,3 +150,277 @@ def test_rapor_durumu_son_gun_bekliyor():
     log = "[2026-10-14 00:30:09] gönderildi (1200 karakter) · bar 2026-10-13\n"
     rd = P.rapor_durumu(log, pd.to_datetime(["2026-10-13", "2026-10-14"]))
     assert rd["kacan"] == [] and rd["bekleyen"] == "2026-10-14"
+
+
+# ---------------------------------------------------------------- kriter uzaklığı
+# 2026-11-05: "kriterlere uzaklığı bar/yüzde/kalan olarak göster". Pano ile
+# Telegram aynı fonksiyondan okur; şartlar motorun alım satırının birebir eşi.
+def _nakit_durum(skor=48.0, rsi=47.2, qq=692.0, ema=685.0,
+                 ham=(60, 60, 40, 40, 40), n=200):
+    cal = pd.bdate_range(end="2026-11-04", periods=n)
+    fiyat = pd.Series(600.0, index=cal)
+    fiyat = fiyat + pd.Series(range(n), index=cal) * 0.45
+    fiyat.iloc[-1] = qq
+    r = {"acik": None, "calendar": cal, "trades": [], "marks": [],
+         "score": pd.Series(skor, index=cal), "wrsi": pd.Series(rsi, index=cal),
+         "ema": pd.Series(ema, index=cal)}
+    h = pd.Series(40.0, index=cal)
+    h.iloc[-5:] = list(ham)
+    reg = pd.DataFrame({"ham": h, "hesaplanabilir": 5}, index=cal)
+    for k, v in zip(B.FAKTORLER, (0, 1, 0, 1, 0)):
+        reg[k] = float(v)
+    return {"qqq": pd.DataFrame({"close": fiyat})}, reg, r
+
+
+def _grup(g, kod):
+    return next(x for x in g["gruplar"] if x["kod"] == kod)
+
+
+def test_cubuk_sart_saglanmadan_dolmaz():
+    assert P.cubuk(100) == "█" * 10
+    assert P.cubuk(0) == "░" * 10
+    assert P.cubuk(99).count("█") == 9
+
+
+def test_acik_pozisyonda_giris_kriteri_yok():
+    d, reg, r = _nakit_durum()
+    r["acik"] = {"giris": "2026-03-27"}
+    assert P.giris_kriterleri(d, reg, r) is None
+
+
+def test_giris_sartlari_motorla_ayni_esiklerde():
+    d, reg, r = _nakit_durum(skor=48.0, rsi=47.2, qq=692.0, ema=685.0)
+    g = P.giris_kriterleri(d, reg, r)
+    n, dp = _grup(g, "normal"), _grup(g, "dip")
+    assert [k["ok"] for k in n["kosullar"]] == [False, True, False]
+    assert n["saglanan"] == 1 and n["toplam"] == 3 and not n["sinyal"]
+    assert [k["ok"] for k in dp["kosullar"]] == [False, True]
+    assert not dp["sinyal"]
+
+
+def test_butun_sartlar_saglaninca_sinyal_doner():
+    d, reg, r = _nakit_durum(skor=60.0, rsi=55.0, qq=700.0, ema=685.0)
+    n = _grup(P.giris_kriterleri(d, reg, r), "normal")
+    assert n["sinyal"] and n["saglanan"] == 3
+
+
+def test_skor_icin_gereken_yesil_sayisi_pencereden_hesaplanir():
+    # son 4 gün 60+40+40+40=180 → %50 için bugün ≥70 → 5 faktörde 4 yeşil
+    d, reg, r = _nakit_durum()
+    k = _grup(P.giris_kriterleri(d, reg, r), "normal")["kosullar"][0]
+    assert k["gereken_yesil"] == 4
+
+
+def test_skor_bir_gunde_yetisemiyorsa_gereken_yesil_bos():
+    d, reg, r = _nakit_durum(skor=20.0, ham=(0, 0, 0, 0, 0))
+    k = _grup(P.giris_kriterleri(d, reg, r), "normal")["kosullar"][0]
+    assert k["gereken_yesil"] is None and "yetmez" in k["kalan"]
+
+
+def test_rsi_esigine_denk_gelen_qqq_seviyesi_hedefi_tutar():
+    d, reg, r = _nakit_durum()
+    qc = d["qqq"]["close"]
+    seviye = P.rsi_qqq_esigi(qc, 50.0)
+    t = qc.index[-1] + pd.offsets.BDay(1)
+    s = pd.concat([qc, pd.Series([seviye], index=[t])])
+    assert abs(float(B.weekly_rsi_daily(s, B.WRSI_LEN, "developing").iloc[-1]) - 50.0) < 0.01
+
+
+def test_mesaj_nakitteyken_giris_gorsellerini_gosterir():
+    d, reg, r = _nakit_durum()
+    metin = P.giris_bolumu(P.giris_kriterleri(d, reg, r))
+    assert "YENİDEN ALIM İÇİN" in metin and "→" in metin and "<code>" in metin and "┃" in metin and "●" in metin
+    assert not re.search(r"<(?!/?(b|i|code)>)", metin), "çıplak < Telegram'ı düşürür"
+
+
+def test_tetiklenen_cikis_kurali_eksi_mesafe_yazmaz():
+    ck = {"tur": "dip", "en_yakin": {"ad": "QQQ < EMA200", "mesafe": -0.6},
+          "tp_kullanildi": False, "tp_esik": 100.0,
+          "kurallar": [{"ad": "QQQ < EMA200", "aktif": True, "mesafe": -0.6,
+                        "kalan": "tetiklendi",
+                        "gorsel": P._ema_ekseni(681.0, 685.0)}]}
+    metin = P.cikis_bolumu(ck)
+    assert "%-" not in metin and "tetiklendi" in metin and "&lt;" in metin
+
+
+def test_eksen_esigi_ve_bugunu_ayri_isaretler():
+    t = P.gorsel_metni(P._eksen(47.2, 30, 60, [40, 50]))
+    assert t.count("┃") == 2 and t.count("●") == 1 and t.startswith("<code>30 ")
+
+
+def test_eksen_olcek_disina_tasinca_ok_gosterir():
+    assert "▶" in P.gorsel_metni(P._eksen(70, 30, 60, [50]))
+    assert "◀" in P.gorsel_metni(P._eksen(10, 30, 60, [50]))
+
+
+def test_skor_sarti_sayilabilir_oldugu_icin_nokta_gosterir():
+    d, reg, r = _nakit_durum()
+    k = _grup(P.giris_kriterleri(d, reg, r), "normal")["kosullar"][0]
+    assert k["gorsel"]["tip"] == "noktalar"
+    assert k["gorsel"]["durumlar"] == [1, 1, 0, 0, 0]
+    assert P.gorsel_metni(k["gorsel"]) == "🟢🟢🔴🔴🔴"
+
+
+def test_uyuyan_bar_kurali_sayac_gosterir_fiyat_kurali_eksen():
+    k = {"ad": "60 bar toparlanma yok", "aktif": False, "tur": "tqqq"}
+    g = P._cikis_uzakligi(k, 40.0, 45)["gorsel"]
+    assert g["tip"] == "sayac" and g["deger"] == 45 and g["toplam"] == B.RECOVERY_DAYS
+    k = {"ad": "zarar > %30", "aktif": True, "tur": "tqqq", "simdi": 62.0,
+         "esik": 28.0, "mesafe": 54.8}
+    assert P._cikis_uzakligi(k, 40.0, 45)["gorsel"]["tip"] == "eksen"
+
+
+def _skor_verisi():
+    g = pd.bdate_range(end="2026-11-04", periods=320)
+    art = pd.Series(range(320), index=g, dtype=float)
+    fiyat = {"HYG": 70 + art * 0.01, "QQQE": 90 - art * 0.01}
+    fred = {"DTWEXBGS": 120 - art * 0.01, "DFII10": 2 + art * 0.001,
+            "WALCL": 6_000_000 + art * 100, "WTREGEN": 800_000 + art * 0,
+            "RRPONTSYD": 10 + art * 0}
+    d = {"qqq": pd.DataFrame({"close": 500 + art}, index=g), "fiyat": fiyat, "fred": fred}
+    reg = B.regime_score(d, g)
+    r = {"calendar": g, "score": reg["score"]}
+    return d, reg, r
+
+
+def test_skor_detayi_motorun_skoruyla_ayni_pencereyi_gosterir():
+    d, reg, r = _skor_verisi()
+    s = P.skor_detayi(d, reg, r)
+    assert s["skor"] == round(float(reg["score"].iloc[-1]), 1)
+    assert sum(s["gunluk"]) / len(s["gunluk"]) == s["skor"]
+    for f in s["faktorler"]:
+        assert f["gecmis"] == [int(v) for v in reg[f["kod"]].tail(B.SMOOTH_DAYS)]
+
+
+def test_skor_senaryosu_dusen_gunu_cikarir():
+    d, reg, r = _skor_verisi()
+    s = P.skor_detayi(d, reg, r)
+    kalan = sum(s["gunluk"][1:])
+    assert s["senaryo"][2]["skor"] == round((kalan + 40) / B.SMOOTH_DAYS, 1)
+
+
+def test_likidite_olcumu_ters_repoyu_milyona_cevirir():
+    d, reg, r = _skor_verisi()
+    o = next(f for f in P.skor_detayi(d, reg, r)["faktorler"] if f["kod"] == "likidite")
+    assert "$5.2" in o["olcum"] or "$5.3" in o["olcum"]       # 6,03T − 0,8T − 0,01T
+    assert "+$2 milyar" in o["olcum"]
+
+
+def test_skor_bolumu_telegram_html_kurallarina_uyar():
+    d, reg, r = _skor_verisi()
+    m = P.skor_bolumu(P.skor_detayi(d, reg, r))
+    assert "REJİM SKORU" in m and "KRE" in m and "sonraki kapanış" in m
+    assert not re.search(r"<(?!/?(b|i|code)>)", m)
+
+
+# ---- sonraki açılış emri (2026-11-05) -------------------------------------
+
+def test_emir_yoksa_bolum_bos():
+    assert P.emir_bolumu({"bekleyen": []}) == ""
+    assert P.emir_bolumu({}) == ""
+
+
+def test_alim_emri_turu_ve_nakdi_yazar():
+    metin = P.emir_bolumu({"bekleyen": [{"tur": "al", "oran": 1.0, "neden": "dip"}],
+                           "son_durum": {"nakit": 17807.32}})
+    assert "SONRAKİ AÇILIŞTA ALIM" in metin and "dip" in metin and "$17.807" in metin
+
+
+def test_satis_emri_nedeni_kacirir():
+    """Çıplak `<` Telegram HTML ayrıştırmasını bozar, mesaj hiç gitmez."""
+    metin = P.emir_bolumu({"bekleyen": [{"tur": "cikis", "oran": 1.0, "neden": "skor<%30"}]})
+    assert "SONRAKİ AÇILIŞTA SATIŞ" in metin and "skor&lt;%30" in metin
+
+
+def test_tam_cikis_yarim_satisi_kapsar():
+    metin = P.emir_bolumu({"bekleyen": [{"tur": "yarim", "oran": 0.5, "neden": "+%100"},
+                                        {"tur": "cikis", "oran": 1.0, "neden": "QQQ<EMA200"}]})
+    assert "KISMİ" not in metin and metin.count("🔔") == 1
+
+
+def test_kismi_satis_oranini_yazar():
+    metin = P.emir_bolumu({"bekleyen": [{"tur": "yarim", "oran": 0.5, "neden": "+%100"}]})
+    assert "KISMİ SATIŞ" in metin and "%50" in metin
+
+
+def test_motor_son_kapanis_emrini_bekleyen_verir():
+    """Sinyal son barda oluşursa emir dolmamış olmalı, bir gün sonra dolmuş."""
+    r, _m, _reg = B.kos(start="2026-01-02", end="2026-03-26", **P._y()["kw"])
+    r2, _m2, _reg2 = B.kos(start="2026-01-02", end="2026-03-27", **P._y()["kw"])
+    assert [e["tur"] for e in r["bekleyen"]] == ["al"] and r["bekleyen"][0]["neden"] == "dip"
+    assert r["acik"] is None
+    assert r2["bekleyen"] == [] and r2["acik"]["tur"] == "dip"
+
+
+# ---- "genç düşüş" uyarısı (2026-11-10) — yalnız bilgi ----------------------
+
+def _genc(seviye, **kw):
+    g = {"seviye": seviye, "kilit": seviye == "uyari", "esik": 60, "zirve_yasi": 230,
+         "zirve_tarih": "2007-10-31", "zirve_fiyat": 55.0, "stop_sayisi": 1,
+         "stop_bekliyor": False, "alim_bekliyor": False, "acik_dip": False,
+         "acik_kural_disi": False}
+    g.update(kw)
+    return g
+
+
+def test_genc_dusus_yokken_bolum_bos():
+    assert P.genc_dusus_bolumu(_genc("yok")) == ""
+    assert P.genc_dusus_metni(None) is None
+
+
+def test_genc_dusus_uyarisi_bilgi_oldugunu_soyler():
+    metin = P.genc_dusus_bolumu(_genc("uyari", alim_bekliyor=True))
+    assert "GENÇ DÜŞÜŞ UYARISI" in metin and "motor uygulamaz" in metin
+    assert "230 işlem günü" in metin and "YAPMAZDI" in metin
+    assert not re.search(r"<(?!/?[bi]>)", metin), "çıplak < Telegram HTML'ini bozar"
+
+
+def test_genc_dusus_serbest_ve_on_uyari_notu():
+    assert "izin verir" in P.genc_dusus_bolumu(_genc("serbest", zirve_yasi=22))
+    assert "stop olursa" in P.genc_dusus_bolumu(_genc("on_uyari", stop_sayisi=0, acik_dip=True))
+
+
+# ---- abone yayını (2026-11-11) --------------------------------------------
+
+def _abone_ortam(tmp_path, monkeypatch, liste):
+    f = tmp_path / "abone.json"
+    f.write_text(json.dumps({c: {"name": "x"} for c in liste}))
+    monkeypatch.setattr(P, "ABONE_DOSYA", lambda: str(f))
+    monkeypatch.setattr(P, "_gizli", lambda ad: {"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "1"}[ad])
+    return f
+
+
+def test_yayin_sahibe_ve_abonelere_bir_kez(tmp_path, monkeypatch):
+    _abone_ortam(tmp_path, monkeypatch, ["1", "2", "3"])       # "1" sahibin kendisi
+    giden = []
+    monkeypatch.setattr(P, "_tg_tek", lambda tok, chat, metin: giden.append(str(chat)))
+    assert P.tg_yayin("m") == (2, 0)
+    assert giden == ["1", "2", "3"], "sahip listede olsa da tek mesaj almalı"
+
+
+def test_yayin_abone_hatasi_kosuyu_dusurmez_403_listeden_cikar(tmp_path, monkeypatch):
+    import urllib.error
+    f = _abone_ortam(tmp_path, monkeypatch, ["2", "3", "4"])
+
+    def tek(tok, chat, metin):
+        if chat == "2":
+            raise urllib.error.HTTPError("u", 403, "Forbidden", None, None)
+        if chat == "3":
+            raise TimeoutError()
+    monkeypatch.setattr(P, "_tg_tek", tek)
+    assert P.tg_yayin("m") == (1, 2)
+    assert sorted(json.loads(f.read_text())) == ["3", "4"], "yalnız 403 düşer; geçici hata düşürmez"
+
+
+def test_yayin_sahip_hatasi_gizlenmez(tmp_path, monkeypatch):
+    _abone_ortam(tmp_path, monkeypatch, ["2"])
+    def tek(tok, chat, metin):
+        raise RuntimeError("yok")
+    monkeypatch.setattr(P, "_tg_tek", tek)
+    with pytest.raises(RuntimeError):
+        P.tg_yayin("m")
+
+
+def test_genc_dusus_satiri_uyari_yokken_de_gorunur():
+    s = P.genc_dusus_satiri(_genc("yok", zirve_yasi=24))
+    assert "24" in s and "yalnız bilgi" in s

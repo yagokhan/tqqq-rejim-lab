@@ -112,12 +112,8 @@ def _gizli(ad):
     return None
 
 
-def tg_gonder(metin):
-    """Telegram'a HTML modunda gönder. ÇIPLAK '<' PARSE HATASI VERİR —
-    tüm dinamik metin html.escape'ten geçmeli (bu tuzağa bir kez düşüldü)."""
-    tok, chat = _gizli("TELEGRAM_BOT_TOKEN"), _gizli("TELEGRAM_CHAT_ID")
-    if not (tok and chat):
-        raise RuntimeError("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID yok")
+def _tg_tek(tok, chat, metin):
+    """Tek sohbete HTML mesaj. Hata olursa istisna atar (HTTPError dahil)."""
     veri = urllib.parse.urlencode({
         "chat_id": chat, "text": metin, "parse_mode": "HTML",
         "disable_web_page_preview": "true"}).encode()
@@ -127,6 +123,66 @@ def tg_gonder(metin):
     if not out.get("ok"):
         raise RuntimeError(f"Telegram reddetti: {out}")
     return out
+
+
+def tg_gonder(metin):
+    """Telegram'a HTML modunda gönder (YALNIZ sahip sohbeti). ÇIPLAK '<' PARSE
+    HATASI VERİR — tüm dinamik metin html.escape'ten geçmeli (bu tuzağa bir kez düşüldü)."""
+    tok, chat = _gizli("TELEGRAM_BOT_TOKEN"), _gizli("TELEGRAM_CHAT_ID")
+    if not (tok and chat):
+        raise RuntimeError("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID yok")
+    return _tg_tek(tok, chat, metin)
+
+
+# ------------------------------------------------------------- aboneler
+# Liste Qulla-21 döneminden kalan dosya (/abone ile dolar). 2026-11-05'te Qulla
+# kapanınca yayın da durmuş, Belge-5 mesajı yalnız sahibe gidiyordu; 2026-11-11'de
+# günlük mesaj bu listeye de yayılır oldu.
+ABONE_DOSYA = lambda: os.path.expanduser("~/.swing_subscribers.json")
+
+
+def aboneler():
+    """Sahip dışındaki abone sohbet kimlikleri (sıra korunur)."""
+    try:
+        d = json.load(open(ABONE_DOSYA(), encoding="utf-8"))
+    except Exception:
+        return []
+    if not isinstance(d, dict):
+        return []
+    sahip = str(_gizli("TELEGRAM_CHAT_ID") or "")
+    return [str(c) for c in d if str(c) != sahip]
+
+
+def _abone_dusur(chat):
+    try:
+        d = json.load(open(ABONE_DOSYA(), encoding="utf-8"))
+        if d.pop(str(chat), None) is not None:
+            tmp = ABONE_DOSYA() + ".tmp"
+            json.dump(d, open(tmp, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+            os.replace(tmp, ABONE_DOSYA())
+    except Exception:
+        pass
+
+
+def tg_yayin(metin):
+    """Sahibe + abonelere gönder. Sahip gönderimi başarısızsa istisna atar
+    (eski davranış); abone hatası koşuyu DÜŞÜRMEZ, log'a yazılır. Botu
+    engelleyen (403) abone listeden çıkarılır. Dönen: (giden, hata) abone sayıları."""
+    tg_gonder(metin)
+    tok = _gizli("TELEGRAM_BOT_TOKEN")
+    giden = hata = 0
+    for c in aboneler():
+        try:
+            _tg_tek(tok, c, metin)
+            giden += 1
+        except Exception as e:
+            hata += 1
+            kod = getattr(e, "code", None)
+            _log(f"abone gönderimi BAŞARISIZ · chat {c} · {kod or type(e).__name__}")
+            if kod == 403:
+                _abone_dusur(c)
+                _log(f"abone listeden çıkarıldı (botu engellemiş) · chat {c}")
+    return giden, hata
 
 
 # ---------------------------------------------------------------- veri
@@ -326,6 +382,445 @@ def _p(x, d=1):
     return ("+" if x >= 0 else "−") + f"{abs(x):.{d}f}"
 
 
+# Gösterim aralıkları. Karar eşiği DEĞİLDİR, yalnız eksenin nereden nereye
+# çizileceğini söyler; dışına taşan değer okla gösterilir.
+EMA_EKSEN = 5.0                # QQQ'nun EMA200'e göre ±%
+RSI_EKSEN = (30.0, 60.0)       # 40 dip, 45 çıkış, 50 giriş eşiği sığsın diye
+KAR_EKSEN = (-40.0, 100.0)     # pozisyonun giriş fiyatına göre %
+
+
+def cubuk(yuzde, n=10):
+    """Telegram çubuğu. Taban alınır: dolu çubuk = sayaç gerçekten doldu."""
+    dolu = int(max(0, min(100, yuzde)) * n // 100)
+    return "█" * dolu + "░" * (n - dolu)
+
+
+# Her kriter kendi doğasına uyan görselle gösterilir:
+#   eksen    → eşiği olan ölçek (RSI, skor, EMA'ya uzaklık, kâr/zarar). Bar
+#              kullanılmaz: farklı ölçekleri tek yüzdeye çevirmek uzaklığı
+#              yanlış söyler, "%96" ile "%72" karşılaştırılamaz.
+#   noktalar → sayılabilir faktörler (kaç yeşil var, kaç gerekir).
+#   sayac    → gerçekten dolan şey (tutulan bar / 60). Bar yalnız burada.
+def _eksen(deger, alt, ust, esikler, alt_etiket=None, ust_etiket=None):
+    return {"tip": "eksen", "deger": round(float(deger), 2), "alt": alt, "ust": ust,
+            "esikler": list(esikler),
+            "alt_etiket": f"{alt:g}" if alt_etiket is None else alt_etiket,
+            "ust_etiket": f"{ust:g}" if ust_etiket is None else ust_etiket}
+
+
+def _ema_ekseni(qq, ema):
+    return _eksen(100 * (qq / ema - 1), -EMA_EKSEN, EMA_EKSEN, [0.0],
+                  f"−%{EMA_EKSEN:g}", f"+%{EMA_EKSEN:g}")
+
+
+def gorsel_metni(g, n=15):
+    """Görseli Telegram satırına çevirir. ┃ eşik · ● bugün · ◀▶ ölçek dışında."""
+    if g["tip"] == "noktalar":
+        return "".join("🟢" if v == 1 else ("🔴" if v == 0 else "⚪")
+                       for v in g["durumlar"])
+    if g["tip"] == "sayac":
+        return (f"<code>{cubuk(100 * g['deger'] / g['toplam'])} "
+                f"{g['deger']}/{g['toplam']} {_e(g['birim'])}</code>")
+    alt, ust = g["alt"], g["ust"]
+
+    def yer(v):
+        return max(0, min(n - 1, round((v - alt) / (ust - alt) * (n - 1))))
+
+    cizgi = ["─"] * n
+    for e in g["esikler"]:
+        cizgi[yer(e)] = "┃"
+    v = g["deger"]
+    cizgi[yer(v)] = "◀" if v < alt else ("▶" if v > ust else "●")
+    return f"<code>{_e(g['alt_etiket'])} {''.join(cizgi)} {_e(g['ust_etiket'])}</code>"
+
+
+def _cikis_uzakligi(k, giris, tutulan):
+    """Çıkış kuralının kalan uzaklığı ve görseli."""
+    if not k["aktif"]:
+        g = None
+        if "bar" in k["ad"]:
+            g = {"tip": "sayac", "deger": int(tutulan), "toplam": B.RECOVERY_DAYS,
+                 "birim": "bar"}
+        return {"kalan": "uyuyor", "gorsel": g}
+    simdi, esik = float(k["simdi"]), float(k["esik"])
+    if k["tur"] == "skor":
+        g, kalan = _eksen(simdi, 0, 100, [esik], "0", "100"), f"{simdi - esik:.0f} puan"
+    elif k["tur"] == "rsi":
+        g, kalan = _eksen(simdi, *RSI_EKSEN, [esik]), f"{simdi - esik:.1f} puan"
+    elif k["tur"] == "qqq":
+        g, kalan = _ema_ekseni(simdi, esik), f"−%{float(k['mesafe']):.1f}"
+    else:
+        g = _eksen(100 * (simdi / giris - 1), *KAR_EKSEN, [100 * (esik / giris - 1)],
+                   f"−%{-KAR_EKSEN[0]:g}", f"+%{KAR_EKSEN[1]:g}")
+        kalan = f"−%{float(k['mesafe']):.1f}"
+    return {"kalan": "tetiklendi" if simdi < esik else kalan, "gorsel": g}
+
+
+def rsi_qqq_esigi(qc, hedef, n_iter=40):
+    """Sonraki kapanışta haftalık RSI'ı `hedef`e getiren QQQ seviyesi.
+
+    Gelişen hafta okumasında RSI o günkü kapanışla değiştiği için eşik fiyata
+    çevrilebilir. Sonraki işlem günü varsayımsal bar olarak eklenip ikiye
+    bölme ile aranır (RSI fiyatla tekdüze artar). Ulaşılamıyorsa None."""
+    qc = qc.dropna()
+    t = qc.index[-1] + pd.offsets.BDay(1)
+
+    def rsi(x):
+        s = pd.concat([qc, pd.Series([x], index=[t])])
+        return float(B.weekly_rsi_daily(s, B.WRSI_LEN, "developing").iloc[-1])
+
+    son = float(qc.iloc[-1])
+    alt, ust = son * 0.5, son * 1.5
+    if not rsi(alt) <= hedef <= rsi(ust):
+        return None
+    for _ in range(n_iter):
+        orta = (alt + ust) / 2
+        if rsi(orta) < hedef:
+            alt = orta
+        else:
+            ust = orta
+    return (alt + ust) / 2
+
+
+def _gereken_yesil(reg, cal, hedef):
+    """Skorun SONRAKİ kapanışta `hedef`e ulaşması için kaç yeşil faktör lazım.
+
+    Skor son 5 günün ortalaması: pencereden düşen gün bilindiği için gereken
+    ham değer hesaplanır. Yeşil sayısı faktör sayısını aşıyorsa None."""
+    g = reg.reindex(cal)
+    n = int(g["hesaplanabilir"].iloc[-1])
+    kalan_gun = g["ham"].iloc[-(B.SMOOTH_DAYS - 1):].sum()
+    gereken_ham = hedef * B.SMOOTH_DAYS - float(kalan_gun)
+    yesil = max(0, -(-gereken_ham * n // 100))
+    return int(yesil) if yesil <= n else None
+
+
+def _bugun_faktorler(reg, cal):
+    """Son kapanışın faktörleri, yeşiller başta: 1 yeşil · 0 kırmızı · None yok."""
+    satir = reg.reindex(cal).iloc[-1]
+    v = [None if pd.isna(satir[k]) else int(satir[k]) for k in B.FAKTORLER]
+    return sorted(v, key=lambda x: {1: 0, 0: 1, None: 2}[x])
+
+
+def giris_kriterleri(d, reg, r):
+    """Nakitteyken iki giriş yolunun şartları + bugünkü uzaklıkları.
+
+    Şartlar belge_lab.backtest'in alım bloğunun BİREBİR karşılığıdır, eşikler
+    modülden okunur. Alım için bir gruptaki bütün şartlar aynı kapanışta
+    sağlanmalı; bu yüzden grup tek yüzdeye indirgenmez, tek tek işaretlenir."""
+    # Pozisyon açıkken gizli; ama çıkış emri bekliyorsa "kapanınca yeniden alım
+    # için ne lazım" sorusu o gün sorulur — önizleme olarak verilir.
+    cikis_bekliyor = any(e["tur"] == "cikis" for e in (r.get("bekleyen") or []))
+    if r["acik"] and not cikis_bekliyor:
+        return None
+    cal = r["calendar"]
+    son = cal[-1]
+    qc = d["qqq"]["close"].loc[:son]
+    qq = float(qc.iloc[-1])
+    ema = float(r["ema"].loc[son])
+    skor = float(r["score"].loc[son])
+    rsi = float(r["wrsi"].loc[son])
+    gelisen = _y()["kw"].get("weekly_mode") == "developing"
+    bugun = _bugun_faktorler(reg, cal)
+
+    def fiyat_notu(hedef, isaret):
+        seviye = rsi_qqq_esigi(qc, hedef) if gelisen else None
+        if seviye is None:
+            return None, ""
+        fark = 100 * (seviye / qq - 1)
+        return round(seviye, 2), (f" · QQQ {isaret} {seviye:.2f} "
+                                  f"({'+' if fark >= 0 else '−'}%{abs(fark):.1f})")
+
+    def skor_sarti(esik):
+        ok = skor >= esik
+        y = None if ok else _gereken_yesil(reg, cal, esik)
+        k = {"ad": f"rejim skoru ≥ %{esik:.0f}", "tur": "skor", "ok": ok,
+             "simdi": round(skor, 1), "esik": esik, "gereken_yesil": y,
+             "gorsel": None if ok else {"tip": "noktalar", "durumlar": bugun,
+                                        "gereken": y},
+             "kalan": "sağlandı"}
+        k["gereken"] = f"en az {esik:.0f}"
+        k["cumle"] = "Sağlandı."
+        if not ok:
+            k["kalan"] = f"{esik - skor:.0f} puan · " + (
+                f"bugün {bugun.count(1)} yeşil, sonraki kapanışta {y} gerekir"
+                if y is not None else "sonraki kapanışa yetmez")
+            n = len([b for b in bugun if b is not None])
+            k["cumle"] = (
+                f"Skor {esik - skor:.0f} puan eksik. Bugün {n} faktörden "
+                f"{bugun.count(1)}'i yeşil; sonraki kapanışta en az {y}'i yeşil olursa "
+                f"sağlanır." if y is not None else
+                f"Skor {esik - skor:.0f} puan eksik. Skor 5 günün ortalaması olduğu "
+                f"için sonraki kapanışta yetişemez; en erken birkaç gün sonra.")
+        return k
+
+    ust = qq > ema
+    fark = 100 * (ema / qq - 1)
+    ema_k = {"ad": f"QQQ > EMA{B.EMA_LEN}", "tur": "qqq", "ok": ust,
+             "simdi": round(qq, 2), "esik": round(ema, 2),
+             "gorsel": _ema_ekseni(qq, ema),
+             "kalan": "sağlandı" if ust else f"+%{fark:.1f} ({ema:.2f})",
+             "gereken": f"{ema:.2f} üstü",
+             "cumle": "Sağlandı." if ust else
+                      f"QQQ {ema:.2f} üstünde kapanmalı (şimdiki fiyattan +%{fark:.1f})."}
+
+
+    def rsi_cumle(ok, sev, esik, yon):
+        if ok:
+            return "Sağlandı."
+        if sev is None:
+            return f"Haftalık RSI {esik:.0f} {yon} geçmeli."
+        f = 100 * (sev / qq - 1)
+        return (f"Bunun için QQQ sonraki kapanışta yaklaşık {sev:.2f} {yon} olmalı "
+                f"(şimdiki fiyattan {'+' if f >= 0 else '−'}%{abs(f):.1f}).")
+
+    # RSI ekseni iki eşiği birden gösterir: değer hangisine yakın, tek bakışta.
+    rsi_g = _eksen(rsi, *RSI_EKSEN, [B.RSI_DIP, B.RSI_BUY])
+    rsi_ok = rsi > B.RSI_BUY
+    sev, notu = (None, "") if rsi_ok else fiyat_notu(B.RSI_BUY, "≥")
+    rsi_k = {"ad": f"haftalık RSI > {B.RSI_BUY:.0f}", "tur": "rsi", "ok": rsi_ok,
+             "simdi": round(rsi, 1), "esik": B.RSI_BUY, "qqq_esik": sev,
+             "gorsel": rsi_g,
+             "kalan": "sağlandı" if rsi_ok else f"{B.RSI_BUY - rsi:.1f} puan{notu}",
+             "gereken": f"{B.RSI_BUY:.0f} üstü",
+             "cumle": rsi_cumle(rsi_ok, sev, B.RSI_BUY, "üstünde")}
+
+    dip_ok = rsi < B.RSI_DIP
+    sev, notu = (None, "") if dip_ok else fiyat_notu(B.RSI_DIP, "≤")
+    dip_k = {"ad": f"haftalık RSI < {B.RSI_DIP:.0f}", "tur": "rsi", "ok": dip_ok,
+             "simdi": round(rsi, 1), "esik": B.RSI_DIP, "qqq_esik": sev,
+             "gorsel": rsi_g,
+             "kalan": "sağlandı" if dip_ok else f"{rsi - B.RSI_DIP:.1f} puan{notu}",
+             "gereken": f"{B.RSI_DIP:.0f} altı",
+             "cumle": rsi_cumle(dip_ok, sev, B.RSI_DIP, "altında")}
+
+    def grup(kod, ad, kosullar):
+        return {"kod": kod, "ad": ad, "kosullar": kosullar,
+                "saglanan": sum(k["ok"] for k in kosullar), "toplam": len(kosullar),
+                "sinyal": all(k["ok"] for k in kosullar)}
+
+    return {"onizleme": bool(r["acik"]), "gruplar": [
+        grup("normal", "Normal giriş", [skor_sarti(B.SCORE_BUY), ema_k, rsi_k]),
+        grup("dip", "Dip girişi", [dip_k, skor_sarti(B.SCORE_DIP)]),
+    ]}
+
+
+def giris_bolumu(g):
+    """Telegram: nakitteyken giriş şartlarına uzaklık."""
+    baslik = ("🎯 <b>KAPANINCA YENİDEN ALIM İÇİN</b>" if g.get("onizleme")
+              else "🎯 <b>YENİDEN ALIM İÇİN NE LAZIM</b>")
+    L = [baslik, "<i>iki yoldan biri yeter; yolun bütün şartları aynı kapanışta "
+                 "sağlanmalı · ┃ eşik · ● bugün</i>"]
+    for x in g["gruplar"]:
+        L.append("")
+        isaret = "".join("✅" if k["ok"] else "❌" for k in x["kosullar"])
+        L.append(f"<b>{_e(x['ad'])}</b> {isaret} {x['saglanan']}/{x['toplam']} şart")
+        if x["sinyal"]:
+            L.append("   ✅ <b>SİNYAL OLUŞTU</b> — sonraki açılışta alım")
+        for k in x["kosullar"]:
+            L.append(f"   {'✅' if k['ok'] else '❌'} {_e(k['ad'])} · şimdi {k['simdi']}")
+            if k["gorsel"]:
+                L.append("   " + gorsel_metni(k["gorsel"]))
+            if not k["ok"]:
+                L.append(f"   → {_e(k['cumle'])}")
+    return "\n".join(L)
+
+
+def emir_bolumu(r):
+    """Telegram: son kapanışta verilen, sonraki açılışta dolacak emir.
+
+    Motorun bekleyen emir listesinden okunur; şartlardan yeniden türetilmez,
+    yoksa kâr kilidi gibi durumlarda motorla ayrışırdı. Emir yoksa boş döner."""
+    emirler = r.get("bekleyen") or []
+    if any(e["tur"] == "cikis" for e in emirler):   # tam çıkış yarım satışı kapsar
+        emirler = [e for e in emirler if e["tur"] == "cikis"]
+    L = []
+    for e in emirler:
+        if e["tur"] == "al":
+            nakit = (r.get("son_durum") or {}).get("nakit", 0.0)
+            L.append(f"🔔 <b>SONRAKİ AÇILIŞTA ALIM</b> — {_e(e['neden'])} sinyali")
+            L.append(f"   TQQQ · nakdin tamamı (${nakit:,.0f})".replace(",", "."))
+        elif e["tur"] == "cikis":
+            L.append("🔔 <b>SONRAKİ AÇILIŞTA SATIŞ</b> — pozisyonun tamamı")
+            L.append(f"   neden: {_e(e['neden'])}")
+        else:
+            L.append(f"🔔 <b>SONRAKİ AÇILIŞTA KISMİ SATIŞ</b> — pozisyonun %{e['oran'] * 100:.0f}'i")
+            L.append(f"   neden: {_e(e['neden'])}")
+    if L:
+        L.append("   <i>dolum sonraki işlem günü açılış fiyatından</i>")
+    return "\n".join(L)
+
+
+def genc_dusus_metni(g):
+    """"Genç düşüş" uyarısının düz metni: {simge, baslik, satirlar}; yoksa None.
+
+    Pano ile Telegram AYNI metni buradan okur. Uyarı yalnız bilgidir —
+    motor bu kuralı uygulamaz, emirler değişmez."""
+    if not g or g["seviye"] == "yok":
+        return None
+    yas = (f"QQQ zirvesinden {g['zirve_yasi']} işlem günü geçti "
+           f"(zirve {g['zirve_tarih']} · sınır {g['esik']} gün)")
+    if g["seviye"] == "uyari":
+        L = [f"bu düşüşte dip %30 stopu: {g['stop_sayisi']} kez · {yas}",
+             "uzun süren düşüşlerde stop sonrası yeniden dip alımı geçmişte "
+             "art arda stop yedirdi (2000-02, 2008)"]
+        if g["stop_bekliyor"]:
+            L.append("➜ stop sonraki açılışta dolacak; aday kural ardından yeni dip alımı YAPMAZDI")
+        if g["alim_bekliyor"]:
+            L.append("➜ sıradaki dip ALIMINI aday kural YAPMAZDI")
+        if g["acik_kural_disi"]:
+            L.append("➜ açık dip pozisyonunu aday kural AÇMAZDI")
+        L.append("aday kural: QQQ EMA200 üstünde kapanana dek dip alımı yok (normal alım serbest)")
+        return {"simge": "⚠️", "baslik": "GENÇ DÜŞÜŞ UYARISI", "satirlar": L}
+    if g["seviye"] == "on_uyari":
+        return {"simge": "ℹ️", "baslik": "Genç düşüş notu",
+                "satirlar": [yas, "açık dip pozisyonu %30 stop olursa aday kural "
+                                  "yeniden dip alımı önermez"]}
+    return {"simge": "ℹ️", "baslik": "Genç düşüş notu",
+            "satirlar": [f"bu düşüşte dip %30 stopu: {g['stop_sayisi']} kez · {yas}",
+                         "düşüş genç: aday kural yeniden dip alımına izin verir (2020 tipi)"]}
+
+
+def genc_dusus_bolumu(g):
+    """Telegram: "genç düşüş" uyarısı. Söylenecek bir şey yoksa boş döner."""
+    m = genc_dusus_metni(g)
+    if not m:
+        return ""
+    L = [f"{m['simge']} <b>{_e(m['baslik'])}</b> <i>(yalnız bilgi · motor uygulamaz)</i>"]
+    L += [f"   {_e(s)}" for s in m["satirlar"]]
+    return "\n".join(L)
+
+
+def genc_dusus_satiri(g):
+    """Telegram: uyarı YOKKEN de görünen tek satırlık durum (kural unutulmasın)."""
+    if not g:
+        return ""
+    return (f"🧭 <b>Genç düşüş uyarısı</b>: yok · QQQ zirvesinden {g['zirve_yasi']} "
+            f"işlem günü (sınır {g['esik']}) <i>· yalnız bilgi</i>")
+
+
+def genc_duyuru_mesaji(d, reg, r, m):
+    """Tek seferlik duyuru: abonelik yayını geri geldi + genç düşüş uyarısı eklendi."""
+    g = B.genc_dusus_durumu(r, d["qqq"]["close"])
+    L = ["📣 <b>BELGE-5 · DUYURU</b>", "",
+         "<b>1) Günlük mesaj artık abonelere de geliyor</b>",
+         "Qulla-21 kapanınca abonelik yayını da durmuştu; 00:30 raporu yalnız tek "
+         "sohbete gidiyordu. Düzeltildi: aboneler her işlem günü <b>00:30</b> "
+         "raporunu alır. Çıkmak için /iptal, yeniden girmek için /abone.", "",
+         "<b>2) Yeni bölüm: ⚠️ Genç düşüş uyarısı</b> <i>(yalnız bilgi)</i>",
+         f"Dip alımı %30 zararla stop olduysa, yeni dip alımı geçmişte yalnız düşüş "
+         f"<b>gençken</b> işe yaradı: QQQ son bir yılın zirvesinden en fazla "
+         f"{g['esik']} işlem günü uzaktaysa (Mart 2020 tipi). Düşüş yaşlandıysa "
+         "(2000-02 ve 2008 tipi) yeniden alım art arda stop yedirdi.",
+         "Bu bir <b>uyarıdır</b>: motor bu kuralı uygulamaz, emirler değişmez. "
+         "Gerçek TQQQ döneminde (2010-26) sonucu değiştirmedi; 2008 ve 2000-02 "
+         "sonuçları sentetik veriyle hesaplandı.", "",
+         "<b>Bugün</b>"]
+    bolum = genc_dusus_bolumu(g) or genc_dusus_satiri(g)
+    L.append(bolum)
+    L += ["", "Anlık durum: /belge · kurallar: /kriter"]
+    return "\n".join(L)
+
+
+def cikis_bolumu(ck):
+    """Telegram: açık pozisyonun çıkış kurallarına uzaklık."""
+    L = [f"🚪 <b>ÇIKIŞ KRİTERLERİ</b> <i>({_e(ck['tur'])} pozisyonu)</i>",
+         "<i>┃ eşik · ● bugün</i>"]
+    en = ck["en_yakin"]
+    if en:
+        varlik = en.get("varlik", "fiyat")
+        L.append(f"   en yakın çıkış kuralı: <b>{_e(en['ad'])}</b> → " + (
+            "<b>TETİKLENDİ</b> — sonraki açılışta satış" if en["mesafe"] <= 0
+            else f"henüz tetiklenmedi; {varlik} <b>%{en['mesafe']:.1f}</b> daha "
+                 f"düşerse tetiklenir"))
+    for k in ck["kurallar"]:
+        L.append(f"   {'' if k['aktif'] else '💤 '}{_e(k['ad'])} · kalan {_e(k['kalan'])}")
+        if k.get("gorsel"):
+            L.append("   " + gorsel_metni(k["gorsel"]))
+    if ck["tp_kullanildi"]:
+        L.append(f"   <i>+%{ck['tp_esik']:.0f} kâr satışı kullanıldı — kalan pay için "
+                 f"İKİNCİ TP yok; çıkış yalnız yukarıdaki kurallarla.</i>")
+    return "\n".join(L)
+
+
+def _faktor_olcum(kod, ser):
+    """Faktörün bugünkü ham ölçümü. Kuralın aynı serisinden okunur."""
+    def ema_kiyas(ad, s, n):
+        x, e = float(s.iloc[-1]), float(B._ema_seri(s, n).iloc[-1])
+        f = 100 * (x / e - 1)
+        return f"{ad} {x:.2f} · EMA{n} {e:.2f} ({'+' if f >= 0 else '−'}%{abs(f):.2f})"
+
+    if kod == "kredi":
+        return ema_kiyas("HYG", ser["HYG"], 200)
+    if kod == "genislik":
+        return ema_kiyas("QQQE", ser["QQQE"], 200)
+    if kod == "dolar":
+        return ema_kiyas("dolar", ser["DTWEXBGS"], 100)
+    if kod == "reel":
+        x = ser["DFII10"]
+        ch = float(x.iloc[-1] - x.iloc[-21])
+        return (f"reel faiz %{float(x.iloc[-1]):.2f} · 20 günde "
+                f"{'+' if ch >= 0 else '−'}{abs(ch):.2f} puan")
+    if kod == "likidite":
+        net = ser["WALCL"] - ser["WTREGEN"] - ser["RRPONTSYD"] * B.RRP_MILYON
+        ch = float(net.iloc[-1] - net.iloc[-21]) / 1000.0   # milyon → milyar $
+        return (f"net likidite ${float(net.iloc[-1]) / 1e6:.2f} trilyon · 20 günde "
+                f"{'+' if ch >= 0 else '−'}${abs(ch):.0f} milyar")
+    return ""
+
+
+def skor_detayi(d, reg, r):
+    """Rejim skorunun açılımı: faktörler × son 5 gün + sonraki kapanış senaryosu.
+
+    Skor = her gün (yeşil / hesaplanabilir) → son 5 günün ortalaması. Tablo bu
+    pencereyi olduğu gibi gösterir; hangi günün düşeceği de görünür olsun diye
+    gün gün verilir."""
+    cal = r["calendar"]
+    g = reg.reindex(cal)
+    n = B.SMOOTH_DAYS
+    p = g.tail(n)
+    takvim = d["qqq"].index
+    faktorler = []
+    for k, f in B.FAKTORLER.items():
+        ser = {a: s.loc[:cal[-1]] for a, s in B.faktor_serileri(d, f, takvim).items()}
+        son_veri = None
+        if f.kaynak == "fred":
+            son_veri = str(min(d["fred"][a].dropna().index[-1] for a in f.seriler).date())
+        faktorler.append({
+            "kod": k, "ad": f.ad.split("·")[0].strip(),
+            "uzun": f.ad.split("·")[-1].strip(), "neden": B.NEDEN.get(k, ""),
+            "kural": f.aciklama, "olcum": _faktor_olcum(k, ser), "son_veri": son_veri,
+            "gecmis": [None if pd.isna(v) else int(v) for v in p[k]]})
+    toplam = int(g["hesaplanabilir"].iloc[-1])
+    kalan = float(g["ham"].iloc[-(n - 1):].sum())
+    return {"skor": round(float(r["score"].iloc[-1]), 1),
+            "gunler": [str(t.date()) for t in p.index],
+            "gunluk": [round(float(v), 0) for v in p["ham"]],
+            "faktorler": faktorler, "toplam": toplam,
+            "dusen": {"tarih": str(p.index[0].date()), "ham": round(float(p["ham"].iloc[0]), 0)},
+            "senaryo": [{"yesil": y, "skor": round((kalan + 100.0 * y / toplam) / n, 1)}
+                        for y in range(toplam + 1)],
+            "esik_giris": B.SCORE_BUY}
+
+
+def skor_bolumu(s):
+    """Telegram: rejim skoru neyden oluşuyor."""
+    a, b = s["gunler"][0], s["gunler"][-1]
+    L = [f"🧮 <b>REJİM SKORU %{s['skor']:.0f}</b>",
+         f"<i>Her gün yeşil faktör oranı, son {len(s['gunler'])} günün ortalaması. "
+         f"Kutular soldan sağa {a[8:]}.{a[5:7]} → {b[8:]}.{b[5:7]}.</i>"]
+    for f in s["faktorler"]:
+        kutu = gorsel_metni({"tip": "noktalar", "durumlar": f["gecmis"]})
+        L.append(f"{kutu} <b>{_e(f['ad'])}</b> {_e(f['uzun'])}")
+        ek = f" <i>(veri {f['son_veri'][8:]}.{f['son_veri'][5:7]})</i>" if f["son_veri"] else ""
+        L.append(f"   {_e(f['olcum'])}{ek}")
+    L.append("   günlük: " + " · ".join(f"%{v:.0f}" for v in s["gunluk"]))
+    secili = [x for x in s["senaryo"] if x["yesil"] > 0]
+    L.append("   sonraki kapanış: " + " · ".join(
+        f"{x['yesil']} yeşil→%{x['skor']:.0f}" for x in secili))
+    return "\n".join(L)
+
+
 def cikis_kriterleri(d, r):
     """Açık pozisyonun çıkış kuralları + bugünkü mesafeleri.
 
@@ -394,12 +889,15 @@ def cikis_kriterleri(d, r):
                   "esik": B.RSI_EXIT, "simdi": round(rsi, 1), "aktif": True,
                   "mesafe": None, "not_": f"{rsi - B.RSI_EXIT:.1f} puan düşmeli"})
 
+    for k in K:
+        k.update(_cikis_uzakligi(k, giris, tutulan))
     fiyatli = [k for k in K if k["aktif"] and k["mesafe"] is not None]
     en_yakin = min(fiyatli, key=lambda k: k["mesafe"]) if fiyatli else None
     tp_kullanildi = any(t["pay"] < 1.0 and t["giris"] == a["giris"] for t in r["trades"])
     return {"tur": a["tur"], "giris": a["giris"], "giris_fiyat": giris,
             "tutulan_bar": tutulan, "kurallar": K,
-            "en_yakin": ({"ad": en_yakin["ad"], "mesafe": en_yakin["mesafe"]}
+            "en_yakin": ({"ad": en_yakin["ad"], "mesafe": en_yakin["mesafe"],
+                          "varlik": "QQQ" if en_yakin["tur"] == "qqq" else "TQQQ"}
                          if en_yakin else None),
             "tp_kullanildi": tp_kullanildi,
             "tp_esik": B.HALF_GAIN, "tp_oran": B.HALF_FRAC * 100}
@@ -447,6 +945,17 @@ def gunluk_mesaj(d, reg, r, m):
     L.append(f"<i>{_e(bugun.date())} kapanışı</i>")
     L.append("")
 
+    emir = emir_bolumu(r)
+    if emir:
+        L.append(emir)
+        L.append("")
+
+    _g = B.genc_dusus_durumu(r, qc)
+    genc = genc_dusus_bolumu(_g) or genc_dusus_satiri(_g)
+    if genc:
+        L.append(genc)
+        L.append("")
+
     if acik:
         gun = (bugun - pd.Timestamp(acik["giris"])).days
         L.append(f"📈 <b>POZİSYONDA</b> — {_e(acik['tur'])} alım")
@@ -460,7 +969,8 @@ def gunluk_mesaj(d, reg, r, m):
                      f"(${sd['hisse_degeri']:,.0f}) · "
                      f"%{(1-sd['agirlik'])*100:.0f} nakit (${sd['nakit']:,.0f})"
                      .replace(",", "."))
-            if any(t["pay"] < 1.0 for t in r["trades"]):
+            _ac = r.get("acik") or {}
+            if any(t["pay"] < 1.0 and t["giris"] == _ac.get("giris") for t in r["trades"]):
                 L.append("   <i>yarısı +%100 kârda satıldı; kalan yarı taşınıyor</i>")
     else:
         L.append("💵 <b>NAKİTTE</b> — açık pozisyon yok")
@@ -486,24 +996,18 @@ def gunluk_mesaj(d, reg, r, m):
             tur = "yarım satış" if t["pay"] < 1 else "ÇIKIŞ"
             L.append(f"   {tur}: ${t['cikis_fiyat']:.2f} · {_p(t['getiri_pct'])}% · {_e(t['neden'])}")
         for k in girisler:
-            L.append(f"   GİRİŞ ({_e(k)}): ${px:.2f}")
+            L.append(f"   GİRİŞ ({_e(k)}): ${acik['giris_fiyat'] if acik else px:.2f}")
     else:
         L.append("😴 <b>BUGÜN İŞLEM YOK</b>")
 
     ck = cikis_kriterleri(d, r)
-    if ck:
+    gk = giris_kriterleri(d, reg, r)
+    if ck or gk:
         L.append("")
-        L.append(f"🚪 <b>ÇIKIŞ KRİTERLERİ</b> <i>({_e(ck['tur'])} pozisyonu)</i>")
-        if ck["en_yakin"]:
-            L.append(f"   en yakın: <b>{_e(ck['en_yakin']['ad'])}</b> → "
-                     f"<b>−%{ck['en_yakin']['mesafe']:.1f}</b> düşerse")
-        for k in ck["kurallar"]:
-            im = "💤 " if not k["aktif"] else ""
-            mes = (f" → −%{k['mesafe']:.1f}" if k["mesafe"] is not None else "")
-            L.append(f"   {im}{_e(k['ad'])}{mes}")
-        if ck["tp_kullanildi"]:
-            L.append(f"   <i>+%{ck['tp_esik']:.0f} kâr satışı kullanıldı — kalan pay için "
-                     f"İKİNCİ TP yok; çıkış yalnız yukarıdaki kurallarla.</i>")
+        L.append(cikis_bolumu(ck) if ck else giris_bolumu(gk))
+        if ck and gk:                        # çıkış emri bekliyor: sonrası da yazılır
+            L.append("")
+            L.append(giris_bolumu(gk))
 
     L.append("")
     L.append("🔎 <b>SİNYALLER</b>")
@@ -514,20 +1018,15 @@ def gunluk_mesaj(d, reg, r, m):
     yon = "üstünde ✅" if qq > ema else "ALTINDA ⚠️"
     L.append(f"   QQQ {qq:.2f} · EMA200 {ema:.2f} → {yon}")
 
-    fak = [f for f in (reg.reindex(cal).iloc[-1:].to_dict("records") or [{}])]
-    if fak:
-        satir = []
-        for k, f in B.FAKTORLER.items():
-            v = fak[0].get(k)
-            satir.append(("🟢" if v == 1 else ("🔴" if v == 0 else "⚪")) + " " + _e(f.ad.split("·")[0].strip()))
-        L.append("   " + " · ".join(satir))
+    L.append("")
+    L.append(skor_bolumu(skor_detayi(d, reg, r)))
 
     L.append("")
     # `dengeleme` yalnız oynaklık hedeflemesi olan motorda var
     dng = f" · {m['dengeleme']} dengeleme" if m.get("dengeleme") is not None else ""
     L.append(f"<i>{len(r['trades'])} kapanmış işlem{dng} · "
              f"faiz ${m.get('faiz', 0):,.0f} · maliyet ${m.get('maliyet', 0):,.0f}</i>".replace(",", "."))
-    L.append("<i>Bu Qulla-21 taramasından AYRI bir yöntemdir. Yatırım tavsiyesi değildir.</i>")
+    L.append("<i>Yatırım tavsiyesi değildir.</i>")
     return "\n".join(L)
 
 
@@ -1070,6 +1569,10 @@ def main():
     ap.add_argument("--komutlar", action="store_true", help="bot komutları duyurusu")
     ap.add_argument("--duzeltme", action="store_true", help="başlangıç tarihi düzeltmesi")
     ap.add_argument("--karne", action="store_true", help="1/2/5/10 yıllık grafikli karne")
+    ap.add_argument("--genc-duyuru", action="store_true",
+                    help="duyuru: abone yayını + genç düşüş uyarısı (abonelere de gider)")
+    ap.add_argument("--yayin", action="store_true",
+                    help="tek seferlik mesajı abonelere de gönder (günlük rapor zaten gider)")
     ap.add_argument("--no-refresh", action="store_true", help="veriyi yeniden indirme")
     ap.add_argument("--tarih", help="GEÇ RAPOR: o günün kapanışıyla günlük raporu "
                                     "üret (YYYY-AA-GG); deftere yazmaz")
@@ -1099,7 +1602,10 @@ def main():
             print(f"karne gönderildi (grafik + {len(metin)} karakter)")
         return
 
-    if a.komutlar:
+    gunluk = False
+    if a.genc_duyuru:
+        metin = genc_duyuru_mesaji(d, reg, r, m)
+    elif a.komutlar:
         metin = komut_mesaji(d, reg, r, m)
     elif a.duzeltme:
         metin = duzeltme_mesaji(d, reg, r, m)
@@ -1115,11 +1621,12 @@ def main():
         metin = tanitim_mesaji(d, reg, r, m)
     else:
         metin = gunluk_mesaj(d, reg, r, m)
+        gunluk = True
     if a.tarih:
         metin = (f"⏰ <b>GEÇ RAPOR</b> — {_e(a.tarih)} raporu o gece gönderilemedi "
                  f"(cron çöktü); o günün kapanışıyla şimdi üretildi.\n\n" + metin)
         sorun = None                    # geçmiş kesit defterle kıyaslanmaz
-    if sorun and not a.announce:
+    if sorun and not a.announce and not a.genc_duyuru:
         metin += ("\n\n⚠️ <b>DEFTER UYARISI</b>: kapanmış "
                   f"{len(sorun)} işlem kaydı değişti (veri düzeltmesi olabilir). "
                   f"Ayrıntı: {CAKISMA()}")
@@ -1129,10 +1636,15 @@ def main():
     if a.dry_run:
         print(metin)
     else:
-        tg_gonder(metin)
-        _log(f"gönderildi ({len(metin)} karakter)", bar=bar)
+        if gunluk or a.yayin or a.genc_duyuru:      # günlük rapor + duyurular abonelere de
+            giden, hata = tg_yayin(metin)
+            _log(f"gönderildi ({len(metin)} karakter) · abone {giden} gitti"
+                 + (f", {hata} HATA" if hata else ""), bar=bar)
+        else:
+            tg_gonder(metin)
+            _log(f"gönderildi ({len(metin)} karakter)", bar=bar)
 
-    if a.tarih:                         # geç rapor canlı defteri ezmez
+    if a.tarih or a.genc_duyuru:        # geç rapor / duyuru canlı defteri ezmez
         return
     if not sorun:                       # yalnız çakışma yokken deftere yaz
         json.dump({"guncelleme": datetime.now().isoformat(),

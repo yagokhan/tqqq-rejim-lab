@@ -533,6 +533,22 @@ faktorleri_kur(BELGE_FAKTORLERI)
 # =========================================================================
 # REJİM SKORU — belgenin payda kuralı
 # =========================================================================
+def faktor_serileri(data: dict, f: Faktor, calendar: pd.DatetimeIndex) -> dict:
+    """Faktörün kuralına giren seriler: yayın gecikmesi + takvime ffill.
+
+    Skor da panodaki ölçüm de buradan okur; ayrı hesaplansa ayrışırlardı."""
+    ser = {}
+    for s in f.seriler:
+        if f.kaynak == "fiyat":
+            pub = data["fiyat"][s].dropna()     # o günün kapanışında bilinir
+        else:
+            ham = data["fred"][s].dropna()
+            pub = pd.Series(ham.values, index=ham.index + f.gecikme)
+            pub = pub[~pub.index.duplicated(keep="last")].sort_index()
+        ser[s] = pub.reindex(pub.index.union(calendar)).ffill().reindex(calendar)
+    return ser
+
+
 def regime_score(data: dict, calendar: pd.DatetimeIndex,
                  smooth=SMOOTH_DAYS) -> pd.DataFrame:
     """Günlük faktör tablosu + skor.
@@ -548,19 +564,8 @@ def regime_score(data: dict, calendar: pd.DatetimeIndex,
     Kural ham seri üzerinde uygulansaydı "20 günlük değişim" haftalık WALCL'de
     20 HAFTA olurdu — tqqq_rejim'deki `_aylik` dersinin aynısı."""
     _faktor_kontrol()
-    cols = {}
-    for key, f in FAKTORLER.items():
-        ser = {}
-        for s in f.seriler:
-            if f.kaynak == "fiyat":
-                ham = data["fiyat"][s].dropna()
-                pub = ham                       # o günün kapanışında bilinir
-            else:
-                ham = data["fred"][s].dropna()
-                pub = pd.Series(ham.values, index=ham.index + f.gecikme)
-                pub = pub[~pub.index.duplicated(keep="last")].sort_index()
-            ser[s] = pub.reindex(pub.index.union(calendar)).ffill().reindex(calendar)
-        cols[key] = f.kural(ser).astype(float)
+    cols = {key: f.kural(faktor_serileri(data, f, calendar)).astype(float)
+            for key, f in FAKTORLER.items()}
 
     df = pd.DataFrame(cols, index=calendar).astype(float)
     keys = list(FAKTORLER)
@@ -814,6 +819,8 @@ def backtest(qqq_df: pd.DataFrame, tqqq_df: pd.DataFrame, score: pd.Series,
 
     return {"equity": pd.Series(dict(eq)).sort_index(), "trades": trades,
             "son_durum": son_durum,
+            # Son kapanışta verilip henüz dolmamış emirler (sonraki açılışta dolar).
+            "bekleyen": [{"tur": t, "oran": o, "neden": n} for t, o, n in bekleyen],
             "acik": acik, "exposure": days_in / len(cal), "calendar": cal,
             "marks": marks, "score": sw, "wrsi": rw, "ema": qe,
             "tqqq": px, "faiz": faiz_kazanc, "maliyet": maliyet_top,
@@ -914,7 +921,7 @@ def kos(start=None, end=None, capital=INITIAL_CAPITAL, **kw):
 # API — dashboard sözleşmesi (🧭 Rejim-5 / 🌐 Makro-5 ile aynı)
 # =========================================================================
 def _period_start(period, end_ts):
-    m = {"1y": 365, "2y": 730, "5y": 1826, "10y": 3652}
+    m = {"1y": 365, "2y": 730, "5y": 1826, "10y": 3652, "max": 36500}
     return end_ts - pd.Timedelta(days=m.get(str(period), 730))
 
 
@@ -952,6 +959,150 @@ def _chart(r, reg, qqq, tqqq, cal):
             "n_buy": sum(1 for _d, k in r["marks"] if k in ("normal", "dip")),
             "n_sell": sum(1 for _d, k in r["marks"] if k == "sat"),
             "n_half": sum(1 for _d, k in r["marks"] if k == "yarim")}
+
+
+# =========================================================================
+# "GENÇ DÜŞÜŞ" UYARISI — yalnız BİLGİ, motor bunu UYGULAMAZ
+# =========================================================================
+# 2026-11-10 deneyi: dip alımı %30 stopla kapanınca motor ertesi gün yeniden
+# alıyor. 2020'de dip tam o gündü (+%488); sentetik 2008'de ve dot-com'da aynı
+# davranış art arda stop yedirdi. İkisini ayıran tek ölçü stop anında düşüşün
+# YAŞI çıktı: 2020'de QQQ zirvesinden 22 işlem günü, 2008/2000'in 16 stopunda
+# 88-251 gün. Aday kural: "bu düşüşte dip stopu yendiyse yeni dip alımı ancak
+# zirveden <= 60 işlem günü geçmişse". Gerçek TQQQ'da (2010-26) tek olay 2020
+# olduğu için faydası KANITLANAMAZ; o yüzden motora girmedi, yalnız uyarı.
+GENC_DUSUS_GUN = 60      # zirve yaşı sınırı (işlem günü); 30-120 arası aynı sonucu verdi
+ZIRVE_PENCERE = 252      # zirve = son bu kadar barın en yüksek QQQ kapanışı
+
+
+def genc_dusus_durumu(r, qqq_close, esik=GENC_DUSUS_GUN, pencere=ZIRVE_PENCERE):
+    """Aday "genç düşüş" kuralı bugün ne derdi? Motorun kararını DEĞİŞTİRMEZ.
+
+    "Bölüm" = QQQ'nun EMA200 üstündeki son kapanışından bugüne. Bölümdeki dip
+    %30 stopları sayılır; son kapanışta verilmiş, henüz dolmamış stop emri de
+    sayılır (uyarının en çok işe yarayacağı an tam o gündür).
+
+    seviye:
+      "uyari"    bölümde stop var VE zirve yaşı > eşik → kural dip alımını kilitlerdi
+      "on_uyari" stop yok, dip pozisyonu açık, zirve yaşı > eşik → stop olursa kilitlenir
+      "serbest"  bölümde stop var ama düşüş genç → kural yeniden alıma izin verir
+      "yok"      söylenecek bir şey yok
+    """
+    cal = r["calendar"]
+    qc = qqq_close[qqq_close.index <= cal[-1]].dropna()
+
+    def yas(gun):
+        s = qc[qc.index <= gun].iloc[-pencere:]
+        i = int(np.argmax(s.to_numpy()))
+        return len(s) - 1 - i, s.index[i], float(s.iloc[i])
+
+    zy, zt, zf = yas(cal[-1])
+    ust = (qqq_close.reindex(cal) > r["ema"].reindex(cal)).to_numpy()
+    son_ust = int(np.flatnonzero(ust)[-1]) if ust.any() else -1
+    at = {d: i for i, d in enumerate(cal)}
+
+    # Stopun KARAR barı dolumdan bir önceki bardır; karar son EMA-üstü
+    # kapanışla aynı güne denk gelirse de sayılır (motor deneyindeki sıra).
+    stoplar = []
+    for t in r["trades"]:
+        if t["tur"] == "dip" and t["pay"] >= 1.0 and str(t["neden"]).startswith("zarar>"):
+            i = at.get(pd.Timestamp(t["cikis"]))
+            if i is not None and i - 1 >= son_ust:
+                stoplar.append(t["cikis"])
+    bekleyen = r.get("bekleyen") or []
+    stop_bekliyor = any(b["tur"] == "cikis" and str(b["neden"]).startswith("zarar>")
+                        for b in bekleyen)
+    alim_bekliyor = any(b["tur"] == "al" and b["neden"] == "dip" for b in bekleyen)
+    stop_sayisi = len(stoplar) + (1 if stop_bekliyor else 0)
+
+    acik = r.get("acik")
+    acik_dip = bool(acik and acik["tur"] == "dip")
+    # Açık dip pozisyonu, kuralın kilitleyeceği bir anda mı açılmış?
+    acik_kural_disi = False
+    if acik_dip and stoplar:
+        gi = at.get(pd.Timestamp(acik["giris"]))
+        if gi is not None and any(s <= acik["giris"] for s in stoplar):
+            acik_kural_disi = yas(cal[max(gi - 1, 0)])[0] > esik
+
+    kilit = stop_sayisi > 0 and zy > esik
+    if kilit or acik_kural_disi:
+        seviye = "uyari"
+    elif acik_dip and not stop_bekliyor and stop_sayisi == 0 and zy > esik:
+        seviye = "on_uyari"
+    elif stop_sayisi > 0:
+        seviye = "serbest"
+    else:
+        seviye = "yok"
+    return {"seviye": seviye, "kilit": bool(kilit), "esik": int(esik),
+            "zirve_yasi": int(zy), "zirve_tarih": str(zt.date()), "zirve_fiyat": round(zf, 2),
+            "stop_sayisi": int(stop_sayisi), "stop_bekliyor": bool(stop_bekliyor),
+            "alim_bekliyor": bool(alim_bekliyor), "acik_dip": acik_dip,
+            "acik_kural_disi": bool(acik_kural_disi)}
+
+
+def pozisyon_tablosu(r, reg, qqq_close, dolum="acilis", maliyet_bps=MALIYET_BPS):
+    """Pozisyon başına bir satır: giriş/çıkış koşulları, süre, kâr/zarar.
+
+    Koşullar KARAR barından okunur (açılış dolumunda dolumdan bir önceki
+    işlem günü), motorun gördüğü serilerle (`r["score"]`, `r["wrsi"]`,
+    `r["ema"]`). Yarım satış ayrı bacak olarak satırın içinde durur."""
+    cal = r["calendar"]
+    at = {d: i for i, d in enumerate(cal)}
+    px = r["tqqq"]
+    anahtarlar = [k for k in FAKTORLER if k in reg.columns]
+    mal = maliyet_bps / 10_000.0
+
+    def sayi(x, n=1):
+        x = float(x)
+        return round(x, n) if np.isfinite(x) else None
+
+    def kosul(dolum_gunu):
+        d = pd.Timestamp(dolum_gunu)
+        i = at[d] - (1 if dolum == "acilis" else 0)
+        g = cal[max(i, 0)]
+        q = float(qqq_close.loc[g]); e = float(r["ema"].loc[g])
+        return {"tarih": str(g.date()), "skor": sayi(r["score"].loc[g]),
+                "wrsi": sayi(r["wrsi"].loc[g]), "qqq": sayi(q, 2), "ema": sayi(e, 2),
+                "qqq_ema_pct": sayi(100 * (q / e - 1)) if e else None,
+                "yesil": [FAKTORLER[k].ad.split(" ")[0] for k in anahtarlar
+                          if reg[k].loc[g] == 1.0],
+                "kirmizi": [FAKTORLER[k].ad.split(" ")[0] for k in anahtarlar
+                            if reg[k].loc[g] == 0.0]}
+
+    gruplar = {}
+    for t in r["trades"] + ([r["acik"]] if r["acik"] else []):
+        gruplar.setdefault(t["giris"], []).append(t)
+    satirlar = []
+    for n, (giris, bacak) in enumerate(gruplar.items(), 1):
+        acik = bacak[-1]["neden"] == "AÇIK"
+        kalan, getiri, net, cikislar = 1.0, 0.0, 0.0, []
+        for t in bacak:
+            pay = kalan * t["pay"] if t["pay"] < 1 else kalan
+            getiri += pay * t["getiri_pct"]
+            # sabit tutar: her pozisyona aynı para, iki yön maliyet dahil
+            net += pay * (t["cikis_fiyat"] * (1 - mal) / (t["giris_fiyat"] * (1 + mal)) - 1)
+            kalan -= pay
+            kapali = not (acik and t is bacak[-1])
+            cikislar.append({
+                "tarih": t["cikis"] if kapali else None,
+                "fiyat": t["cikis_fiyat"], "pay_pct": round(100 * pay, 1),
+                "getiri_pct": t["getiri_pct"], "kar": t["kar"], "neden": t["neden"],
+                "kosul": kosul(t["cikis"]) if kapali else None})
+        son = cal[-1] if acik else pd.Timestamp(bacak[-1]["cikis"])
+        g0 = pd.Timestamp(giris)
+        seg = px.loc[g0:son]
+        gf = bacak[0]["giris_fiyat"]
+        satirlar.append({
+            "no": n, "tur": bacak[0]["tur"], "acik": acik,
+            "giris": {"tarih": giris, "fiyat": gf, "kosul": kosul(giris)},
+            "cikislar": cikislar,
+            "gun": int((son - g0).days), "bar": int(at[son] - at[g0]),
+            "kar": round(sum(t["kar"] for t in bacak), 2),
+            "getiri_pct": round(getiri, 2),
+            "sabit_10k": round(10_000 * net, 0),
+            "en_dip_pct": round(100 * (float(seg.min()) / gf - 1), 1),
+            "en_tepe_pct": round(100 * (float(seg.max()) / gf - 1), 1)})
+    return satirlar
 
 
 def run_api(params: dict) -> dict:
@@ -1064,6 +1215,7 @@ def run_api(params: dict) -> dict:
         "equity": equity,
         "monthly": _monthly_table(eq, bench),
         "trades": trades,
+        "pozisyonlar": pozisyon_tablosu(r, reg, qc, dolum, bps),
         "grid": [],
         "chart": _chart(r, reg, qc, tc, cal),
     }

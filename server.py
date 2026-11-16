@@ -116,6 +116,29 @@ def _uc_barlar(sym, bas, bit):
     return _UC_CACHE[anahtar]
 
 
+_GECMIS_CACHE = {}
+
+
+def _gecmis_barlar(sym, bas, bit):
+    """İşlem grafiğinin günlük OHLCV'si — YAHOO'dan (2026-11-05; FMP kotası dolu
+    olduğu için grafik "veri yok" diyordu). Yahoo `end` HARİÇ → +1 gün; bitiş
+    yoksa bugünün barı da gelsin diye yarına kadar istenir. Bitişsiz pencere
+    her gün değişeceği için önbellek anahtarına bugünün tarihi girer."""
+    bugun = datetime.date.today()
+    anahtar = (sym, bas, bit, bugun)
+    if anahtar not in _GECMIS_CACHE:
+        import belge_lab as BL
+        son = datetime.date.fromisoformat(bit) if bit else bugun
+        df = BL._yahoo_cerceve(sym, bas, (son + datetime.timedelta(days=1)).isoformat())
+        _GECMIS_CACHE[anahtar] = (
+            [] if df is None or df.empty else
+            [{"date": i.strftime("%Y-%m-%d"), "open": float(o), "high": float(h),
+              "low": float(lo), "close": float(c), "volume": float(v)}
+             for i, o, h, lo, c, v in zip(df.index, df["Open"], df["High"], df["Low"],
+                                          df["Close"], df["Volume"])])
+    return _GECMIS_CACHE[anahtar]
+
+
 def _islem_uclari(trades):
     """Her işleme `mfe_pct` (görülen maks kâr %) ve `mae_pct` (maks zarar %) ekler.
 
@@ -644,8 +667,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "acik": r["acik"], "trades": trades, "equity": equity,
                 "gunluk": P.gunluk_kz(r),          # son işlem gününün K/Z'si
                 "son_durum": r.get("son_durum"),   # ŞU ANKİ nakit/hisse dağılımı
+                # "genç düşüş" uyarısı — yalnız bilgi, motor uygulamaz
+                "genc_dusus": (lambda g: {**g, "metin": P.genc_dusus_metni(g)})(
+                    BL.genc_dusus_durumu(r, qc)),
                 "canli": _canli_kz(r, cal, d),     # piyasa açıksa canlı K/Z
                 "cikis": P.cikis_kriterleri(d, r), # çıkış kuralları + mesafeler
+                "giris": P.giris_kriterleri(d, reg, r),  # nakitteyken giriş uzaklığı
+                "emir": r.get("bekleyen") or [],   # sonraki açılışta dolacak emir
+                "skor": P.skor_detayi(d, reg, r),  # rejim skoru açılımı
                 "bench": {"tqqq_roi": _f(100 * (float(tq.iloc[-1]) / t0 - 1)),
                           "qqq_roi": _f(100 * (float(qc.iloc[-1]) / q0 - 1))},
                 "sinyal": {"skor": _f(r["score"].loc[sonb]),
@@ -740,19 +769,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(400, {"error": "symbol gerekli"})
         try:
             import veri as s2      # bu deponun veri katmanı
-            key = s2._fmp_key()
-            if not key:
-                return self.send_json(502, {"error": "FMP_API_KEY yok"})
             # from/to verilirse onu kullan (işlem tarihlerini garanti kapsar); yoksa period'tan türet
             start = frm if frm else s2._period_to_start(rng, 10)
-            dl_end = to if to else None
-            df = s2._fmp_daily_one(sym, key, start, dl_end)  # motorla AYNI veri kaynağı (FMP /stable)
-            if df is None or df.empty:
+            bars = _gecmis_barlar(sym, start, to or None)
+            if not bars:
                 return self.send_json(404, {"error": f"{sym} için veri yok"})
-            bars = [{"date": idx.strftime("%Y-%m-%d"),
-                     "open": float(o), "high": float(h), "low": float(lo),
-                     "close": float(c), "volume": float(v)}
-                    for idx, (o, h, lo, c, v) in zip(df.index, df[s2.OHLCV].itertuples(index=False))]
             self.send_json(200, {"symbol": sym, "bars": bars})
         except Exception as e:
             import traceback

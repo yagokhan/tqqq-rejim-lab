@@ -582,3 +582,100 @@ def test_cli_kaynak_secenegi_kaynaklari_sunar():
     assert ap.parse_args([]).kaynak == "yahoo", "varsayılan Yahoo olmalı"
     with pytest.raises(SystemExit):
         ap.parse_args(["--kaynak", "saçma"])
+
+
+# ---- pozisyon detay tablosu (2026-11-09) ----------------------------------
+
+def test_pozisyon_tablosu_kosullari_karar_gununden_okur():
+    r = B.run_api({"period": "max", "weekly_mode": "developing"})
+    P = r["pozisyonlar"]
+    assert r["config"]["start"] == "2010-02-11"
+    kapali = [p for p in P if not p["acik"]]
+    for p in kapali:
+        g = p["giris"]["kosul"]
+        assert g["tarih"] < p["giris"]["tarih"], "açılış dolumunda karar bir gün önce"
+        if p["tur"] == "dip":
+            assert g["wrsi"] < B.RSI_DIP and g["skor"] >= B.SCORE_DIP
+        else:
+            assert g["skor"] >= B.SCORE_BUY and g["qqq_ema_pct"] > 0 and g["wrsi"] > B.RSI_BUY
+        assert p["gun"] >= 0 and p["bar"] >= 1
+        assert abs(sum(c["pay_pct"] for c in p["cikislar"]) - 100) < 0.2
+    # bileşik kâr, işlem listesindeki bacakların toplamı
+    assert abs(sum(p["kar"] for p in P) - sum(t["pnl"] for t in r["trades"])) < 1
+
+
+# ---- "genç düşüş" uyarısı (2026-11-10) — yalnız bilgi, motor uygulamaz -----
+
+def _genc_r(zirve_once, ust_once=None, stop_once=None, acik=None, bekleyen=()):
+    """Sahte koşu: zirve `zirve_once` bar önce; QQQ en son `ust_once` bar önce
+    EMA üstünde (None = hiç); dip stopu `stop_once` bar önce doldu."""
+    n = 300
+    cal = pd.bdate_range(end="2026-11-09", periods=n)
+    qc = pd.Series(100.0, index=cal)
+    qc.iloc[n - 1 - zirve_once] = 200.0
+    ema = pd.Series(150.0, index=cal)              # zirve barı dışında QQQ altında
+    if ust_once is not None:
+        ema.iloc[n - 1 - ust_once] = 50.0
+    trades = []
+    if stop_once is not None:
+        trades.append({"tur": "dip", "pay": 1.0, "neden": "zarar>%30",
+                       "giris": str(cal[n - 1 - stop_once - 5].date()),
+                       "cikis": str(cal[n - 1 - stop_once].date())})
+    return {"calendar": cal, "ema": ema, "trades": trades, "acik": acik,
+            "bekleyen": list(bekleyen)}, qc
+
+
+def test_genc_dusus_stop_yokken_sessiz():
+    r, qc = _genc_r(zirve_once=100)
+    g = B.genc_dusus_durumu(r, qc)
+    assert g["seviye"] == "yok" and g["zirve_yasi"] == 100 and g["stop_sayisi"] == 0
+
+
+def test_genc_dusus_eski_dususte_stop_uyarir():
+    r, qc = _genc_r(zirve_once=100, stop_once=3, bekleyen=[{"tur": "al", "oran": 1.0, "neden": "dip"}])
+    g = B.genc_dusus_durumu(r, qc)
+    assert g["seviye"] == "uyari" and g["kilit"] and g["alim_bekliyor"] and g["stop_sayisi"] == 1
+
+
+def test_genc_dusus_genc_dususte_stop_serbest():
+    r, qc = _genc_r(zirve_once=22, stop_once=1)
+    g = B.genc_dusus_durumu(r, qc)
+    assert g["seviye"] == "serbest" and not g["kilit"]
+
+
+def test_genc_dusus_ema_ustu_kapanis_sayaci_sifirlar():
+    r, qc = _genc_r(zirve_once=120, ust_once=2, stop_once=10)
+    assert B.genc_dusus_durumu(r, qc)["seviye"] == "yok"
+
+
+def test_genc_dusus_dolmamis_stop_emri_sayilir():
+    r, qc = _genc_r(zirve_once=100, bekleyen=[{"tur": "cikis", "oran": 1.0, "neden": "zarar>%30"}])
+    g = B.genc_dusus_durumu(r, qc)
+    assert g["seviye"] == "uyari" and g["stop_bekliyor"] and g["stop_sayisi"] == 1
+
+
+def test_genc_dusus_baska_nedenle_cikis_stop_sayilmaz():
+    r, qc = _genc_r(zirve_once=100, stop_once=3)
+    r["trades"][0]["neden"] = "60g toparlanma yok"
+    assert B.genc_dusus_durumu(r, qc)["seviye"] == "yok"
+
+
+def test_genc_dusus_acik_dip_eski_dususte_on_uyari():
+    r, qc = _genc_r(zirve_once=100, acik={"tur": "dip", "giris": "2026-11-02"})
+    assert B.genc_dusus_durumu(r, qc)["seviye"] == "on_uyari"
+    r, qc = _genc_r(zirve_once=20, acik={"tur": "dip", "giris": "2026-11-02"})
+    assert B.genc_dusus_durumu(r, qc)["seviye"] == "yok"
+
+
+def test_genc_dusus_mart_2020_yeniden_alima_izin_verir():
+    """Kuralın çıkış noktası: 2020 stopunda düşüş 22 günlüktü, yeniden alım
+    serbest kalmalı. Motorun emri de DEĞİŞMEMELİ (uyarı yalnız bilgi)."""
+    kw = dict(weekly_mode="developing", dolum="acilis")
+    qc = B._data()["qqq"]["close"]
+    r, _m, _reg = B.kos(start="2019-06-03", end="2020-03-20", **kw)
+    g = B.genc_dusus_durumu(r, qc)
+    assert [b["neden"] for b in r["bekleyen"]] == ["zarar>%30"]
+    assert g["seviye"] == "serbest" and g["zirve_yasi"] == 22 and g["stop_bekliyor"]
+    r2, _m2, _reg2 = B.kos(start="2019-06-03", end="2020-03-23", **kw)
+    assert [b["neden"] for b in r2["bekleyen"]] == ["dip"], "motor yeniden almaya devam etmeli"
+    assert B.genc_dusus_durumu(r2, qc)["seviye"] == "serbest"
