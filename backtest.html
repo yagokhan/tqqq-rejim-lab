@@ -687,7 +687,7 @@ function renderPaper(d){
     + `(${sk.gunluk.map(v=>'%'+F(v,0)).join(' · ')}) · kutular ${tr2(sk.gunler[0])} → ${tr2(sk.gunler[sk.gunler.length-1])}</span></div>`
     + sk.faktorler.map(f => `<div class="sf" title="${f.neden}">${kutular(f.gecmis)}`
       + `<div><b>${f.ad}</b> ${f.uzun} <span class="muted">— ${f.kural}</span></div>`
-      + `<div class="o mono">${f.olcum}${f.son_veri?` · veri ${tr2(f.son_veri)}`:''}</div></div>`).join('')
+      + `<div class="o mono">${f.olcum}${f.yayin?` · <span title="Haftalık FRED serileri doğası gereği birkaç gün geriden gelir; skor yayınlanmış en son veriyle hesaplanır.">${f.yayin.metin}</span>`:''}</div></div>`).join('')
     + `<div class="muted" style="font-size:12px;margin-top:8px;">Sonraki kapanış (${tr2(sk.dusen.tarih)} günü, %${F(sk.dusen.ham,0)}, pencereden düşer): `
     + sk.senaryo.filter(x=>x.yesil>0).map(x=>`${x.yesil} yeşil → <b class="${x.skor>=sk.esik_giris?'pos':''}">%${F(x.skor,0)}</b>`).join(' · ')
     + `</div>`;

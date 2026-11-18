@@ -476,3 +476,24 @@ def test_kagit_defter_saf_otomatik_kalir():
     """Gerçek işlemler motoru etkilemez: kâğıt alım açılış fiyatından."""
     d, reg, r, m = P.kos(yenile=False, bitis="2026-11-13")
     assert r["acik"]["giris_fiyat"] == round(float(d["tqqq"]["open"].loc["2026-11-06"]), 4)
+
+
+# ── FRED yayın notu: "veri 11.11" eski veri sanılmasın ──
+def test_haftalik_fred_sonraki_yayini_verir():
+    # WALCL çarşamba seviyesi, perşembe yayınlanır → sonraki = +8 gün
+    n = P.fred_yayin("likidite", "2026-11-11")
+    assert n["siklik"] == "haftalık" and n["sonraki"] == "2026-11-19"
+    # dolar endeksi cuma'ya kadar, pazartesi yayınlanır → sonraki pazartesi
+    n = P.fred_yayin("dolar", "2026-11-13")
+    assert n["siklik"] == "haftalık" and n["sonraki"] == "2026-11-23"
+
+
+def test_gunluk_fred_sonraki_yok_metin_acik():
+    n = P.fred_yayin("reel", "2026-11-16")
+    assert n["siklik"] == "günlük" and n["sonraki"] is None
+    assert "FRED son yayın 16.11" in n["metin"]
+
+
+def test_haftalik_metin_sonraki_tarihi_soyler():
+    assert P.fred_yayin("likidite", "2026-11-11")["metin"] == \
+        "FRED son yayın 11.11 · haftalık, sonraki ~19.11"

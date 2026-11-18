@@ -938,6 +938,28 @@ def _faktor_olcum(kod, ser):
     return ""
 
 
+def fred_yayin(kod, son_veri):
+    """FRED faktörünün son gözlemi + yayın takvimi.
+
+    Panoda "veri 11.11" eski veri sanılıyordu; oysa haftalık seriler doğası
+    gereği geride. Sonraki yayın yaklaşık (tatilde kayar):
+      likidite (WALCL/WTREGEN, H.4.1): çarşamba seviyesi perşembe çıkar → +8 gün
+      dolar (DTWEXBGS, H.10): cumaya kadarki hafta pazartesi çıkar → sonraki pazartesi
+      diğerleri günlük."""
+    t = pd.Timestamp(son_veri)
+    gg = lambda x: f"{x.day:02d}.{x.month:02d}"
+    if kod == "likidite":
+        sonraki = t + pd.Timedelta(days=8)
+    elif kod == "dolar":
+        a = t + pd.Timedelta(days=7)
+        sonraki = a + pd.Timedelta(days=(7 - a.weekday()) % 7 or 7)
+    else:
+        return {"siklik": "günlük", "sonraki": None,
+                "metin": f"FRED son yayın {gg(t)} · günlük"}
+    return {"siklik": "haftalık", "sonraki": str(sonraki.date()),
+            "metin": f"FRED son yayın {gg(t)} · haftalık, sonraki ~{gg(sonraki)}"}
+
+
 def skor_detayi(d, reg, r):
     """Rejim skorunun açılımı: faktörler × son 5 gün + sonraki kapanış senaryosu.
 
@@ -959,6 +981,7 @@ def skor_detayi(d, reg, r):
             "kod": k, "ad": f.ad.split("·")[0].strip(),
             "uzun": f.ad.split("·")[-1].strip(), "neden": B.NEDEN.get(k, ""),
             "kural": f.aciklama, "olcum": _faktor_olcum(k, ser), "son_veri": son_veri,
+            "yayin": fred_yayin(k, son_veri) if son_veri else None,
             "gecmis": [None if pd.isna(v) else int(v) for v in p[k]]})
     toplam = int(g["hesaplanabilir"].iloc[-1])
     kalan = float(g["ham"].iloc[-(n - 1):].sum())
@@ -981,7 +1004,7 @@ def skor_bolumu(s):
     for f in s["faktorler"]:
         kutu = gorsel_metni({"tip": "noktalar", "durumlar": f["gecmis"]})
         L.append(f"{kutu} <b>{_e(f['ad'])}</b> {_e(f['uzun'])}")
-        ek = f" <i>(veri {f['son_veri'][8:]}.{f['son_veri'][5:7]})</i>" if f["son_veri"] else ""
+        ek = f" <i>({f['yayin']['metin']})</i>" if f.get("yayin") else ""
         L.append(f"   {_e(f['olcum'])}{ek}")
     L.append("   günlük: " + " · ".join(f"%{v:.0f}" for v in s["gunluk"]))
     secili = [x for x in s["senaryo"] if x["yesil"] > 0]
