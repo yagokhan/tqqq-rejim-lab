@@ -1137,6 +1137,8 @@ def run_api(params: dict) -> dict:
         raise ValueError("tp_bekle: 'kapali', 'satis' veya 'alim'")
     faiz = bool(p.get("nakit_faiz", True))
     cap = float(p.get("initial_capital", INITIAL_CAPITAL))
+    import sigorta_lab as SG
+    sigorta_ayar = SG.ayar_dogrula(p.get("sigorta"))   # None = kapalı
 
     d = _data()
     qqq_df, tqqq_df = d["qqq"], d["tqqq"]
@@ -1228,6 +1230,9 @@ def run_api(params: dict) -> dict:
         "pozisyonlar": pozisyon_tablosu(r, reg, qc, dolum, bps),
         "grid": [],
         "chart": _chart(r, reg, qc, tc, cal),
+        # 🛡️ Ayrı katman: Belge-5'in yukarıdaki ölçütlerine DOKUNMAZ.
+        "sigorta": (SG.rapor(r, d, reg, sigorta_ayar, ema(qc, EMA_LEN))
+                    if sigorta_ayar else None),
     }
 
 

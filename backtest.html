@@ -271,6 +271,38 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
           <div class="muted" style="font-size:12px;margin-top:4px;">Eşikler ve beş faktör belgeden gelir, elle değiştirilemez. Kaynaklar: <b>HYG</b> ve <b>QQQE</b> temettü-ayarlı (toplam getiri) · FRED <b>DTWEXBGS</b> (1g gecikme) · <b>DFII10</b> (1g) · <b>WALCL/WTREGEN/RRPONTSYD</b> (5g). <b>Skor = yeşil faktör ÷ hesaplanabilir faktör</b>, sonra 5 gün ortalama — QQQE 2012-03-21'de başladığı için ondan önce skor <b>dört</b> faktörle hesaplanır. <span style="opacity:.75">Belgenin yazmadığı üç ayrıntı: maliyet iki yöne de uygulanır · faiz ACT/360 · EMA'nın ilk 200 (DOL'da 100) gözlemi ısınma sayılır. Üçü de ölçüldü, sonucu 1,3 CAGR puanından az değiştiriyor.</span></div>
         </div>
       </div>
+      <div id="sigorta-params" style="margin-top:12px;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+        <span class="kicker">🛡️ Opsiyon sigortası — ayrı katman</span>
+        <div class="muted" style="font-size:12px;margin:4px 0 8px;">Belge-5'in sinyallerine ve yukarıdaki ölçütlere <b>dokunmaz</b>; TQQQ taşınırken QQQ put'u alınmış gibi ayrı bir eğri hesaplar. Prim TQQQ'dan satılarak ödenir. Fiyatlar <b>sentetik</b>: Black-Scholes, IV = VXN × iki gerçek zincirden ölçülen skew (model gerçek QQQ put fiyatlarını %1-4 içinde tutuyor). VXN 2009-09'da başlar.</div>
+        <div class="grid">
+          <label class="fld" title="ÖLÇÜLDÜ (2010-2026, canlı ayar, karma skew): sigortasız CAGR 49,7 · MaxDD −63,0 · 0,79. ⭐ 90g %5 OTM put: 42,6 · −38,5 · 1,11 (yenileme takvimi kaydırma 6/6) ama final servet sigortasızın %45'i. 30g put / collar / call satımı CAGR/DD'yi iyileştirmiyor."><span class="kicker">Sigorta</span>
+            <select id="sgHazir" onchange="sgGoster()">
+              <option value="kapali" selected>KAPALI</option>
+              <option value="put95_90">⭐ 90g %5 OTM put, 42 günde yenile · 1,11</option>
+              <option value="put90_30">30g %10 OTM put, 21 günde yenile · 0,72</option>
+              <option value="spread95_80">30g put spread %5/%20 · 0,80</option>
+              <option value="collar90_110">30g collar: put %10 al + call %10 sat · 0,64-0,76</option>
+              <option value="ozel">Özel…</option>
+            </select></label>
+          <label class="fld sg-ozel" style="display:none;"><span class="kicker">Tür</span>
+            <select id="sgTur"><option value="put" selected>put</option><option value="spread">put spread</option><option value="collar">collar (put al + call sat)</option></select></label>
+          <label class="fld sg-ozel" style="display:none;" title="Put kullanım fiyatı QQQ'nun yüzde kaç altında"><span class="kicker">Put OTM %</span><input type="number" id="sgOtm" value="5" min="0" max="30" step="1"></label>
+          <label class="fld sg-ozel" style="display:none;" title="Yalnız put spread: satılan alt put'un OTM %'si"><span class="kicker">Alt put OTM %</span><input type="number" id="sgAltOtm" value="20" min="1" max="50" step="1"></label>
+          <label class="fld sg-ozel" style="display:none;" title="Yalnız collar: satılan call'ın OTM %'si"><span class="kicker">Call OTM %</span><input type="number" id="sgCallOtm" value="10" min="1" max="50" step="1"></label>
+          <label class="fld sg-ozel" style="display:none;" title="Alışta vadeye kalan takvim günü"><span class="kicker">Vade (gün)</span><input type="number" id="sgDte" value="90" min="14" max="365" step="1"></label>
+          <label class="fld sg-ozel" style="display:none;" title="Kaç işlem günü sonra satılıp yenisi alınır (vadeden önce)"><span class="kicker">Yenile (işlem günü)</span><input type="number" id="sgTut" value="42" min="5" max="250" step="1"></label>
+          <label class="fld sg-ozel" style="display:none;" title="QQQ nominali = h × 3 × TQQQ pozisyonu. 1 = tam delta karşılığı."><span class="kicker">Kapsam h</span><input type="number" id="sgH" value="1" min="0.1" max="2" step="0.1"></label>
+          <label class="fld sg-ac" style="display:none;" title="ÖLÇÜLDÜ: koşullu tetiklerin HİÇBİRİ sağlamlık sınavını geçmedi. 'skor<50' eşik komşularında düz (1,01/0,99/0,94) ama yenileme takvimi kaydırınca 0,78'e düşüyor. 'uzama>%15' yalıtılmış tepe: %13'te 0,76, %17'de 0,78 — kazanç tek olaya (Şubat 2020) bağlı."><span class="kicker">Ne zaman</span>
+            <select id="sgTetik"><option value="hep" selected>Her TQQQ pozisyonunda ⭐</option><option value="skor">Yalnız skor &lt; eşik iken aç</option><option value="uzama">Yalnız QQQ EMA200'den eşik %'den uzakken aç</option></select></label>
+          <label class="fld sg-ac" style="display:none;" title="skor tetiğinde skor eşiği (%), uzama tetiğinde EMA200'den uzaklık (%)"><span class="kicker">Tetik eşiği</span><input type="number" id="sgTetikEsik" value="50" min="1" max="100" step="1"></label>
+          <label class="fld sg-ac" style="display:none;" title="Uzak put'ların ne kadar pahalı olduğu. sakin = SPY 11.06.2026 (dik, put alıcısı için en pahalı) · stres = QQQ 17.11.2026 · karma = VXN 22→34 arası ikisinin karışımı."><span class="kicker">Skew</span>
+            <select id="sgSkew"><option value="karma" selected>karma (VXN'e göre) ⭐</option><option value="sakin">hep sakin (en pahalı put)</option><option value="stres">hep stres</option></select></label>
+          <label class="fld sg-ac" style="display:none;" title="Maliyet stresi: tüm IV'leri bu katsayıyla çarp. ⭐ ayar: ×1,15 → 0,96 · ×1,30 → 0,82"><span class="kicker">IV çarpanı</span>
+            <select id="sgIv"><option value="1" selected>×1,00</option><option value="1.15">×1,15 (%15 pahalı)</option><option value="1.3">×1,30 (%30 pahalı)</option></select></label>
+          <label class="fld sg-ac" style="display:none;" title="Alış-satış farkı, primin yüzdesi olarak (gidiş-dönüş). QQQ OTM put'larında ölçülen ~%2-5."><span class="kicker">Spread % (gidiş-dönüş)</span>
+            <select id="sgSpread"><option value="4" selected>%4</option><option value="2">%2</option><option value="8">%8</option><option value="15">%15 (TQQQ opsiyonu düzeyi)</option></select></label>
+        </div>
+      </div>
       <div class="row" style="margin-top:14px;align-items:center;">
         <button class="btn" id="run" onclick="runBacktest()" title="🧾 Belge-5 yöntemini seçili dönemde koştur. Sonuç: metrikler + sermaye eğrisi + aylık tablo + işlem defteri + sinyal grafiği.">Backtest Çalıştır</button>
       </div>
@@ -295,6 +327,16 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
         </div>
         <div style="position:relative;height:320px;width:100%;"><canvas id="eqchart"></canvas></div></div>
 
+      <div class="card" id="sg-kart" style="display:none;" title="Belge-5 + opsiyon sigortası (sentetik). Belge-5'in kendi ölçütleri yukarıda, değişmedi.">
+        <div class="kicker" style="margin-bottom:6px;">🛡️ Opsiyon sigortası — <span id="sg-ad" class="muted" style="font-weight:400;"></span></div>
+        <div id="sg-uyari" class="mono" style="font-size:12px;color:var(--amber);"></div>
+        <div class="mcards" id="sg-metrics"></div>
+        <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;">
+          <div style="flex:1 1 280px;"><div class="kicker" style="margin-bottom:6px;">Düşüş olayları (pencere içi en derin düşüş)</div><div class="scroll"><table id="sg-olay"></table></div></div>
+          <div style="flex:1 1 280px;"><div class="kicker" style="margin-bottom:6px;">Yıllık getiri</div><div class="scroll"><table id="sg-yil"></table></div></div>
+        </div>
+        <div class="muted" id="sg-not" style="font-size:12px;margin-top:8px;"></div>
+      </div>
       <!-- Sinyal grafiği -->
       <div class="card" id="sig-card" style="display:none;" title="Sinyalin ÜRETİLDİĞİ yer: üstte QQQ fiyatı, altta gösterge paneli. Yeşil ▲ = AL, kırmızı ▼ = SAT.">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:8px;">
@@ -342,7 +384,7 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
 // ── paylaşılan grafik durumu ─────────────────────────────────────────
 // EN ÜSTTE olmalı: `let` temporal-dead-zone'da; aşağıda bildirilirse
 // renderRejim çalışırken "Cannot access 'SIG' before initialization" atar.
-let eqChart=null, eqLabels=[], eqStrat=[], eqSpy=[], benchLabel='SPY';
+let eqChart=null, eqLabels=[], eqStrat=[], eqSpy=[], eqSig=null, benchLabel='SPY';
 let SIG=null, sigPriceChart=null, sigRsiChart=null;
 const GRID='#1c2531', AXIS='#8a95ad';
 // ── Zoom/pan ──
@@ -956,8 +998,60 @@ function buildBelgePayload(){
               period: $('period').value };
   const sd=$('start').value, ed=$('end').value;
   if(sd && ed){ p.start_date=sd; p.end_date=ed; }
+  const sg = sgPayload(); if(sg) p.sigorta = sg;
   return p;
 }
+
+// ═════════ 🛡️ Opsiyon sigortası ═════════
+function sgPayload(){
+  const h = $('sgHazir') ? $('sgHazir').value : 'kapali';
+  if(!h || h === 'kapali') return null;
+  const n = id => parseFloat($(id).value);
+  const p = { hazir: h, tetik: $('sgTetik').value, tetik_esik: n('sgTetikEsik'),
+              skew: $('sgSkew').value, iv_carpan: n('sgIv'), spread: n('sgSpread') };
+  if(h === 'ozel') Object.assign(p, { tur: $('sgTur').value, otm: n('sgOtm'), alt_otm: n('sgAltOtm'),
+      call_otm: n('sgCallOtm'), dte: n('sgDte'), tut: n('sgTut'), h: n('sgH') });
+  return p;
+}
+function sgGoster(){
+  const el = $('sgHazir'); if(!el) return;
+  const h = el.value;
+  const pan = $('sigorta-params'); if(!pan || !pan.querySelectorAll) return;
+  for(const x of pan.querySelectorAll('.sg-ac')) x.style.display = (h === 'kapali') ? 'none' : '';
+  for(const x of pan.querySelectorAll('.sg-ozel')) x.style.display = (h === 'ozel') ? '' : 'none';
+}
+try{ sgGoster(); }catch(e){}      // tarayıcı seçimi hatırlamışsa alanları ona göre aç
+function renderSigorta(d){
+  const s = d.sigorta, kart = $('sg-kart');
+  eqSig = s ? s.equity : null;
+  if(!s){ kart.style.display = 'none'; return; }
+  kart.style.display = '';
+  $('sg-ad').textContent = s.ad;
+  $('sg-uyari').textContent = (s.uyarilar||[]).map(u => '⚠️ '+u).join(' · ');
+  const b = s.belge, g = s.sigortali;
+  const cls = x => x>=0 ? 'pos' : 'neg';
+  const kutu = (l, v1, v2, iyi, t) => `<div class="mc" title="${t}"><div class="v ${iyi===null?'':(iyi?'pos':'neg')}">${v2}</div>`
+    + `<div class="l">${l} <span class="muted">(Belge-5: ${v1})</span></div></div>`;
+  $('sg-metrics').innerHTML = [
+    kutu('CAGR', Fp(b.cagr), Fp(g.cagr), g.cagr >= b.cagr, 'Yıllık bileşik getiri, sigortalı vs sigortasız.'),
+    kutu('Max DD', Fp(b.max_dd), Fp(g.max_dd), g.max_dd >= b.max_dd, 'En derin düşüş. Sigortalı dip: '+g.dd_tarih),
+    kutu('CAGR/DD', F(b.cagr_dd), F(g.cagr_dd), (g.cagr_dd||0) >= (b.cagr_dd||0), 'Risk-ayarlı getiri.'),
+    kutu('Son $', '$'+F(b.final,0), '$'+F(g.final,0), g.final >= b.final, 'Dönem sonu sermaye.'),
+    `<div class="mc" title="Sigortalı son servet ÷ sigortasız son servet."><div class="v ${s.servet_orani>=1?'pos':'neg'}">×${F(s.servet_orani,2)}</div><div class="l">servet oranı</div></div>`,
+    `<div class="mc" title="TQQQ pozisyonundaki günlerin kaçında sigorta açıktı."><div class="v">%${F(s.kapsam_pct,0)}</div><div class="l">sigortalı gün</div></div>`,
+    `<div class="mc" title="Alınan sigorta (yenilemeler dahil) sayısı, ödenen toplam spread ve opsiyonların net kâr/zararı (spread hariç)."><div class="v ${cls(s.net_opsiyon)}">$${F(s.net_opsiyon,0)}</div><div class="l">opsiyon net · ${s.n_sigorta} alım · spread $${F(s.spread_top,0)}</div></div>`,
+  ].join('');
+  $('sg-olay').innerHTML = '<thead><tr><th>Olay</th><th>Belge-5</th><th>Sigortalı</th></tr></thead><tbody>'
+    + (s.olaylar||[]).map(o => `<tr><td>${o.olay}</td><td class="neg">${Fp(o.belge)}</td><td class="neg"><b>${Fp(o.sigortali)}</b></td></tr>`).join('')
+    + '</tbody>';
+  $('sg-yil').innerHTML = '<thead><tr><th>Yıl</th><th>Belge-5</th><th>Sigortalı</th><th>Fark</th></tr></thead><tbody>'
+    + (s.yillar||[]).map(y => `<tr><td>${y.yil}</td><td class="${cls(y.belge)}">${Fp(y.belge)}</td>`
+      + `<td class="${cls(y.sigortali)}">${Fp(y.sigortali)}</td><td class="${cls(y.fark)}"><b>${Fp(y.fark)}</b></td></tr>`).join('')
+    + '</tbody>';
+  $('sg-not').innerHTML = `Sermaye eğrisinde turuncu çizgi = sigortalı. QQQ nominali = h × 3 × TQQQ pozisyonu; prim TQQQ'dan satılarak ödenir. `
+    + `Fiyatlar sentetik (VXN son veri ${s.vxn_son}). <b>Pratik not:</b> 1 QQQ kontratı ≈ 100 × QQQ fiyatı (~$65k nominal) — h=1 için ~$22k TQQQ pozisyonu gerekir; küçük hesapta TQQQ'nun kendi opsiyonları gerekir (test edilmedi).`;
+}
+
 
 function renderEqChart(){
   if(!eqLabels.length) return;
@@ -966,7 +1060,8 @@ function renderEqChart(){
   const yfmt = v => '$'+(v>=1000? (v/1000).toFixed(0)+'k' : v.toFixed(0));
   eqChart=new Chart($('eqchart'),{type:'line',data:{labels:eqLabels,datasets:[
     {label:'Strateji',data:eqStrat,borderColor:'#27c281',borderWidth:1.6,pointRadius:0,tension:.1,spanGaps:true},
-    {label:benchLabel,data:eqSpy,borderColor:'#5aa2ff',borderWidth:1.2,pointRadius:0,tension:.1,borderDash:[4,3],spanGaps:true}]},
+    {label:benchLabel,data:eqSpy,borderColor:'#5aa2ff',borderWidth:1.2,pointRadius:0,tension:.1,borderDash:[4,3],spanGaps:true}]
+    .concat(eqSig ? [{label:'🛡️ Sigortalı',data:eqSig,borderColor:'#f5b14c',borderWidth:1.4,pointRadius:0,tension:.1,spanGaps:true}] : [])},
     options:{responsive:true,maintainAspectRatio:false,interaction:{intersect:false,mode:'index'},
       plugins:{zoom: ZOOM, legend:{labels:{color:'#8a95ad'}},
         tooltip:{callbacks:{label:c=>c.dataset.label+': $'+Math.round(c.parsed.y).toLocaleString('en-US')}}},
@@ -1262,6 +1357,7 @@ function renderRejim(d){
   ].map(([l,v,k,t])=>`<div class="mc" title="${t}"><div class="v ${k}">${v}</div><div class="l">${l}</div></div>`).join('');
 
   eqLabels=d.equity.map(e=>e.date); eqStrat=d.equity.map(e=>e.equity); eqSpy=d.equity.map(e=>e.spy);
+  try{ renderSigorta(d); }catch(e){ eqSig=null; showErr('sigorta kartı çizilemedi: '+e.message); }
   try{ renderEqChart(); }catch(e){ showErr('sermaye eğrisi çizilemedi: '+e.message); }
 
   // rejim grafiği — çizim hatası TABLOLARI ÖLDÜRMESİN (izole)

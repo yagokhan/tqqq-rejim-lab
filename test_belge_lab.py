@@ -679,3 +679,21 @@ def test_genc_dusus_mart_2020_yeniden_alima_izin_verir():
     r2, _m2, _reg2 = B.kos(start="2019-06-03", end="2020-03-23", **kw)
     assert [b["neden"] for b in r2["bekleyen"]] == ["dip"], "motor yeniden almaya devam etmeli"
     assert B.genc_dusus_durumu(r2, qc)["seviye"] == "serbest"
+
+
+def test_run_api_sigorta_belge_olcutlerine_dokunmaz():
+    """🛡️ Sigorta ayrı katman: açılınca Belge-5'in metrikleri/işlemleri AYNI kalır."""
+    p = {"period": "5y", "weekly_mode": "developing"}
+    a = B.run_api(p)
+    b = B.run_api({**p, "sigorta": {"hazir": "put95_90"}})
+    assert a["sigorta"] is None
+    assert a["metrics"] == b["metrics"] and a["trades"] == b["trades"]
+    s = b["sigorta"]
+    assert len(s["equity"]) == len(b["equity"])
+    assert s["belge"]["cagr"] == pytest.approx(b["metrics"]["cagr"], abs=0.11)
+    assert 0 < s["kapsam_pct"] <= 100 and s["n_sigorta"] > 0
+
+
+def test_run_api_sigorta_gecersiz_ayar_reddedilir():
+    with pytest.raises(ValueError, match="sigorta"):
+        B.run_api({"period": "1y", "sigorta": {"hazir": "uydurma"}})

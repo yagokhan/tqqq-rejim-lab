@@ -385,6 +385,37 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     console.log(`  ${y.padEnd(7)} ${bas}/${d.trades.length} işlem çizildi`);
   }
 
+  // ── 🛡️ OPSİYON SİGORTASI: kapalıyken kart gizli, açıkken kart + 3. eğri ──
+  {
+    const d0 = post(`http://127.0.0.1:${PORT}/api/belge`, '{"period":"5y"}');
+    global.__charts = []; renderBacktest(d0);
+    ok(store['sg-kart'].style.display === 'none', 'sigorta: kapalıyken kart görünüyor');
+    const eq0 = global.__charts.find(x => x.id === 'eqchart');
+    const body = JSON.stringify({ period: '5y', sigorta: { hazir: 'put95_90', tetik: 'hep', tetik_esik: 50,
+                                  skew: 'karma', iv_carpan: 1, spread: 4 } });
+    const d = post(`http://127.0.0.1:${PORT}/api/belge`, body);
+    ok(!d.error && d.sigorta, `sigorta: API bloğu yok ${d.error || ''}`);
+    if (d.sigorta) {
+      global.__charts = []; store['errbox'].textContent = ''; renderBacktest(d);
+      ok(store['sg-kart'].style.display === '', 'sigorta: kart açılmadı');
+      ok((store['sg-metrics'].innerHTML || '').includes('servet oranı'), 'sigorta: ölçüt kartları boş');
+      ok(((store['sg-olay'].innerHTML || '').match(/<tr/g) || []).length >= 2, 'sigorta: olay tablosu boş');
+      ok(((store['sg-yil'].innerHTML || '').match(/<tr/g) || []).length === d.sigorta.yillar.length + 1,
+         'sigorta: yıllık tablo satır sayısı tutmuyor');
+      const eq = global.__charts.find(x => x.id === 'eqchart');
+      ok(eq && eq0 && eq.seri === eq0.seri + 1, 'sigorta: sermaye eğrisine sigortalı çizgi eklenmedi');
+      ok(!(store['errbox'].textContent || ''), `sigorta: hata kutusu dolu: ${store['errbox'].textContent}`);
+      // payload: arayüz seçimi API'ye doğru gidiyor mu
+      store['sgHazir'].value = 'ozel'; store['sgTur'].value = 'spread';
+      store['sgOtm'].value = '5'; store['sgAltOtm'].value = '20';
+      const pl = buildBelgePayload();
+      ok(pl.sigorta && pl.sigorta.hazir === 'ozel' && pl.sigorta.tur === 'spread' && pl.sigorta.alt_otm === 20,
+         'sigorta: özel ayar payload\'a yansımıyor');
+      store['sgHazir'].value = 'kapali';
+      ok(!buildBelgePayload().sigorta, 'sigorta: kapalıyken payload\'da sigorta var');
+      console.log(`  sigorta: kart + olay ${d.sigorta.olaylar.length} + yıl ${d.sigorta.yillar.length} + 3. eğri ✓`);
+    }
+  }
   console.log(hata ? `\n${hata} HATA` : '\nTÜM ARAYÜZ TESTLERİ GEÇTİ');
   process.exit(hata ? 1 : 0);
 })();
