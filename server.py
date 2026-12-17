@@ -276,11 +276,15 @@ def _canli_kote(sym, key, tazelik=60):
 
 
 def _piyasa_durumu():
-    """(ET tarih, ET saat metni, piyasa açık mı) — ABD borsa saatleri 09:30-16:00."""
-    from zoneinfo import ZoneInfo
-    et = datetime.datetime.now(ZoneInfo("America/New_York"))
-    acik = (et.weekday() < 5
-            and (9, 30) <= (et.hour, et.minute) < (16, 0))
+    """(ET tarih, ET saat metni, piyasa açık mı) — 09:30-16:00, NYSE tatilinde
+    kapalı, yarım günde 13:00'te kapanır (takvim paper_takip'ten: tek kaynak)."""
+    import paper_takip as P
+    et = P.simdi_et()
+    du = P.gun_durumu(et.date())
+    acik = False
+    if du["tur"] in ("acik", "yarim"):
+        sa, dk = map(int, du["kapanis"].split(":"))
+        acik = (9, 30) <= (et.hour, et.minute) < (sa, dk)
     return str(et.date()), et.strftime("%H:%M"), acik
 
 
@@ -701,6 +705,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "genc_dusus": (lambda g: {**g, "metin": P.genc_dusus_metni(g)})(
                     BL.genc_dusus_durumu(r, qc)),
                 "canli": _canli_kz(r, cal, d),     # piyasa açıksa canlı K/Z
+                "takvim": P.piyasa_takvimi(sonb),  # NYSE tatil / yarım gün
                 "cikis": P.cikis_kriterleri(d, r), # çıkış kuralları + mesafeler
                 "giris": P.giris_kriterleri(d, reg, r),  # nakitteyken giriş uzaklığı
                 "emir": r.get("bekleyen") or [],   # sonraki açılışta dolacak emir

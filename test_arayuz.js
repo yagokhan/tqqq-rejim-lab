@@ -154,6 +154,21 @@ const ok = (kosul, mesaj) => { if (!kosul) { hata++; console.log('  ❌ ' + mesa
     const poz = store['bt-pozisyonlar'].innerHTML || '';
     ok((poz.match(/<tr/g) || []).length === (d.pozisyonlar || []).length + 1 && poz.includes('Giriş koşulları'),
        `${y}: pozisyon detay tablosu eksik`);
+    // DİP / NORMAL DAĞILIMI — seçilen aralığın kapanan pozisyonlarından
+    {
+      const dg = store['bt-poz-dagilim'].innerHTML || '';
+      const kap = (d.pozisyonlar || []).filter(p => !p.acik);
+      const say = t => kap.filter(p => p.tur === t).length;
+      const hucre = id => (dg.match(new RegExp(`data-n="${id}">(\\d+)<`)) || [])[1];
+      ok(dg.includes('Getiri dağılımı') && dg.includes('Çıkış nedeni') && dg.includes('Yıllara göre'),
+         `${y}: dip/normal dağılım bölümleri eksik`);
+      ok(+hucre('normal') === say('normal') && +hucre('dip') === say('dip')
+         && +hucre('toplam') === kap.length,
+         `${y}: dağılım sayıları pozisyonlarla uyuşmuyor (normal ${hucre('normal')}/${say('normal')}, dip ${hucre('dip')}/${say('dip')})`);
+      const kova = t => [...dg.matchAll(new RegExp(`data-kova="${t}">(\\d+)<`, 'g'))].reduce((s, m) => s + +m[1], 0);
+      ok(kova('normal') === say('normal') && kova('dip') === say('dip'),
+         `${y}: getiri kovaları toplamı pozisyon sayısını tutmuyor`);
+    }
     ok(cfg.length > 0, `${y}: başlık satırı boş`);
     ok(met.length > 0, `${y}: metrik kartları boş`);
     ok((tbl.match(/>Maks kâr</g) || []).length === 1 &&

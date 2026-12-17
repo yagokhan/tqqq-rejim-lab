@@ -40,7 +40,7 @@ from datetime import date, datetime
 import pandas as pd
 from pandas.tseries.holiday import (AbstractHolidayCalendar, GoodFriday, Holiday,
     USLaborDay, USMartinLutherKingJr, USMemorialDay, USPresidentsDay,
-    USThanksgivingDay, nearest_workday)
+    USThanksgivingDay, nearest_workday, sunday_to_monday)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import belge_lab as B
@@ -400,7 +400,9 @@ def _log(mesaj, bar=None):
 # ------------------------------------------------- pano: veri sağlığı
 class _NYSE(AbstractHolidayCalendar):
     """NYSE tam gün tatilleri (Columbus/Veterans açık, Good Friday kapalı)."""
-    rules = [Holiday("Yılbaşı", month=1, day=1, observance=nearest_workday),
+    # Yılbaşı Cumartesiye düşerse NYSE 31 Aralık'ta KAPANMAZ (nearest_workday
+    # 2027-12-31'i yanlışlıkla tatil sayıyordu) → yalnız Pazar→Pazartesi kayar.
+    rules = [Holiday("Yılbaşı", month=1, day=1, observance=sunday_to_monday),
              USMartinLutherKingJr, USPresidentsDay, GoodFriday, USMemorialDay,
              Holiday("Juneteenth", month=6, day=19, start_date="2022-01-01",
                      observance=nearest_workday),
@@ -414,6 +416,161 @@ def nyse_gunleri(bas, son):
     eksik gün kontrolü verinin kendi takvimine bakarsa boşluğu göremez."""
     gunler = pd.bdate_range(bas, son)
     return gunler[~gunler.isin(_NYSE().holidays(bas, son))]
+
+
+# ------------------------------------------------- borsa takvimi (tatil/yarım gün)
+# Tek kaynak: cron koruması, Telegram mesajları ve pano BURADAN okur.
+_TATIL_TR = {"Birthday of Martin Luther King, Jr.": "Martin Luther King Günü",
+             "Washington's Birthday": "Başkanlar Günü", "Good Friday": "Kutsal Cuma",
+             "Memorial Day": "Anma Günü", "Juneteenth": "Juneteenth",
+             "Bağımsızlık": "Bağımsızlık Günü", "Labor Day": "İşçi Bayramı",
+             "Thanksgiving Day": "Şükran Günü", "Noel": "Noel", "Yılbaşı": "Yılbaşı"}
+_GUN_TR = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
+_AY_TR = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"]
+YARIM_KAPANIS = "13:00"           # NYSE erken kapanış saati (ET)
+
+
+def _ts(g):
+    return pd.Timestamp(g).normalize()
+
+
+def tarih_tr(g, yil=False):
+    """'Cum 27 Kas' (yil=True → 'Cum 27 Kas 2026')."""
+    g = _ts(g)
+    return f"{_GUN_TR[g.weekday()]} {g.day} {_AY_TR[g.month - 1]}" + (f" {g.year}" if yil else "")
+
+
+def tatiller(bas, son):
+    """{gün: Türkçe ad} — NYSE TAM GÜN kapalı günler."""
+    h = _NYSE().holidays(_ts(bas), _ts(son), return_name=True)
+    return {_ts(k): _TATIL_TR.get(v, v) for k, v in h.items() if _ts(k).weekday() < 5}
+
+
+def yarim_gunler(bas, son):
+    """{gün: neden} — NYSE 13:00 ET erken kapanış günleri.
+    Kural: Şükran Günü ertesi Cuma · 3 Temmuz · 24 Aralık (hafta içi ve tatil değilse)."""
+    bas, son = _ts(bas), _ts(son)
+    tat = tatiller(bas - pd.Timedelta(days=7), son + pd.Timedelta(days=7))
+    out = {}
+    for y in range(bas.year, son.year + 1):
+        aday = [(pd.Timestamp(y, 7, 3), "Bağımsızlık Günü arifesi"),
+                (pd.Timestamp(y, 12, 24), "Noel arifesi")]
+        sukran = [g for g, ad in tat.items() if g.year == y and ad == "Şükran Günü"]
+        if sukran:
+            aday.append((sukran[0] + pd.Timedelta(days=1), "Şükran Günü ertesi"))
+        for g, ad in aday:
+            if bas <= g <= son and g.weekday() < 5 and g not in tat:
+                out[g] = ad
+    return out
+
+
+def islem_gunu_mu(g):
+    g = _ts(g)
+    return g.weekday() < 5 and g not in tatiller(g, g)
+
+
+def sonraki_islem_gunu(g):
+    """g'den SONRAKİ ilk işlem günü (g dahil değil)."""
+    g = _ts(g) + pd.Timedelta(days=1)
+    while not islem_gunu_mu(g):
+        g += pd.Timedelta(days=1)
+    return g
+
+
+def onceki_islem_gunu(g):
+    """g'den ÖNCEKİ son işlem günü (g dahil değil)."""
+    g = _ts(g) - pd.Timedelta(days=1)
+    while not islem_gunu_mu(g):
+        g -= pd.Timedelta(days=1)
+    return g
+
+
+def simdi_et():
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("America/New_York"))
+
+
+def gun_durumu(g):
+    """{'tur': acik|yarim|tatil|haftasonu, 'ad': str|None, 'kapanis': 'HH:MM'|None}."""
+    g = _ts(g)
+    if g.weekday() >= 5:
+        return {"tur": "haftasonu", "ad": None, "kapanis": None}
+    t = tatiller(g, g)
+    if g in t:
+        return {"tur": "tatil", "ad": t[g], "kapanis": None}
+    y = yarim_gunler(g, g)
+    if g in y:
+        return {"tur": "yarim", "ad": y[g], "kapanis": YARIM_KAPANIS}
+    return {"tur": "acik", "ad": None, "kapanis": "16:00"}
+
+
+def beklenen_bar(simdi=None):
+    """Şu an itibarıyla kapanışı GELMİŞ olması gereken son işlem günü (ET).
+    Kapanıştan sonra 15 dk pay bırakılır (veri kaynağı geç yazar)."""
+    simdi = simdi or simdi_et()
+    g = _ts(simdi.date())
+    du = gun_durumu(g)
+    if du["tur"] in ("acik", "yarim"):
+        sa, dk = map(int, du["kapanis"].split(":"))
+        if (simdi.hour, simdi.minute) >= (sa, dk + 15):
+            return g
+    return onceki_islem_gunu(g)
+
+
+def piyasa_takvimi(son_bar, simdi=None, ufuk=45):
+    """Pano + Telegram için takvim özeti.
+
+    son_bar: defterin son kapanışı. Dönen: bugünün (ET) durumu, son bardan
+    sonraki işlem günü (emrin dolacağı açılış), aradaki kapalı günler ve
+    önümüzdeki `ufuk` gündeki tatil / yarım günler."""
+    simdi = simdi or simdi_et()
+    sb = _ts(son_bar)
+    bugun = _ts(simdi.date())
+    sonraki = sonraki_islem_gunu(sb)
+    tat = tatiller(sb, max(sonraki, bugun) + pd.Timedelta(days=ufuk))
+    yar = yarim_gunler(sb, max(sonraki, bugun) + pd.Timedelta(days=ufuk))
+    arada = [{"tarih": str(g.date()), "etiket": tarih_tr(g), "ad": ad}
+             for g, ad in sorted(tat.items()) if sb < g < sonraki]
+    yaklasan = sorted(
+        [{"tarih": str(g.date()), "etiket": tarih_tr(g), "ad": ad, "tur": "tatil"}
+         for g, ad in tat.items() if g >= min(bugun, sb + pd.Timedelta(days=1))]
+        + [{"tarih": str(g.date()), "etiket": tarih_tr(g), "ad": ad, "tur": "yarim",
+            "kapanis": YARIM_KAPANIS}
+           for g, ad in yar.items() if g >= min(bugun, sb + pd.Timedelta(days=1))],
+        key=lambda x: x["tarih"])
+    sd = gun_durumu(sonraki)
+    return {"bugun": {"tarih": str(bugun.date()), "etiket": tarih_tr(bugun),
+                      "saat_et": simdi.strftime("%H:%M"), **gun_durumu(bugun)},
+            "son_bar": str(sb.date()),
+            "sonraki_islem": {"tarih": str(sonraki.date()), "etiket": tarih_tr(sonraki),
+                              "yarim": sd["tur"] == "yarim", "ad": sd["ad"]},
+            "rapor": {"tarih": str((sonraki + pd.Timedelta(days=1)).date()),
+                      "etiket": tarih_tr(sonraki + pd.Timedelta(days=1))},
+            "arada_kapali": arada, "yaklasan": yaklasan,
+            "beklenen_bar": str(beklenen_bar(simdi).date())}
+
+
+def takvim_satirlari(tk, gun=7):
+    """Telegram: önümüzdeki `gun` gündeki tatil / yarım günler (yoksa boş liste)."""
+    sb = _ts(tk["son_bar"])
+    sinir = sb + pd.Timedelta(days=gun)
+    L = []
+    for x in tk["yaklasan"]:
+        if _ts(x["tarih"]) <= sb:          # raporlanan gün "yaklaşan" değil (başlıkta yazar)
+            continue
+        if _ts(x["tarih"]) > sinir:
+            break
+        if x["tur"] == "tatil":
+            L.append(f"   🏖️ {_e(x['etiket'])} — NYSE <b>KAPALI</b> ({_e(x['ad'])})")
+        else:
+            L.append(f"   ⏰ {_e(x['etiket'])} — <b>yarım gün</b>, {x['kapanis']} ET kapanış ({_e(x['ad'])})")
+    if L:
+        si = tk["sonraki_islem"]
+        L.insert(0, "📅 <b>PİYASA TAKVİMİ</b>")
+        L.append(f"   sonraki işlem günü: <b>{_e(si['etiket'])}</b>"
+                 + (" · yarım gün" if si["yarim"] else "")
+                 + f" · rapor {_e(tk['rapor']['etiket'])} 00:30")
+    return L
 
 
 def veri_sagligi(r, d, reg, bas):
@@ -524,6 +681,54 @@ def kilit_kontrol(eski, yeni_trades):
                     sorun.append({"tip": "değişti", "alan": alan,
                                   "eski": t[alan], "yeni": b[k][alan], "islem": k})
     return sorun
+
+
+# Kuruş düzeltmesi toleransı. Yahoo kapanmış işlemlerin fiyatlarını sonradan
+# kuruş düzeyinde düzeltebiliyor (2026-11-05: 60,275→60,28 · 2026-12-17:
+# 55,382→55,39, kâr 189,00→189,58); kilit bunlarda defteri bir ay sessizce
+# dondurdu. Bu sınırın altı otomatik düzeltilir, üstü (ve kaybolan işlem)
+# yine dondurur. İkisinde de YALNIZ sahibe Telegram gider.
+KILIT_FIYAT_TOL = 0.001     # fiyatta göreli %0,1
+KILIT_GETIRI_TOL = 0.1      # getiride 0,1 puan
+KILIT_KAR_TOL = 0.001       # kârda sermayenin %0,1'i (en az $1)
+
+
+def kilit_ayir(sorun):
+    """kilit_kontrol çıktısını (küçük=kuruş düzeltmesi, büyük=gerçek değişiklik) ayırır."""
+    kucuk, buyuk = [], []
+    for s in sorun or []:
+        if s["tip"] != "değişti":
+            buyuk.append(s)
+            continue
+        e, y = float(s["eski"]), float(s["yeni"])
+        if s["alan"] in ("giris_fiyat", "cikis_fiyat"):
+            ok = abs(y - e) <= KILIT_FIYAT_TOL * abs(e)
+        elif s["alan"] == "getiri_pct":
+            ok = abs(y - e) <= KILIT_GETIRI_TOL
+        else:                                   # kar
+            ok = abs(y - e) <= max(1.0, KILIT_KAR_TOL * SERMAYE)
+        (kucuk if ok else buyuk).append(s)
+    return kucuk, buyuk
+
+
+def kilit_mesaji(kucuk, buyuk, bar):
+    """Sahibe giden defter bildirimi (abonelere GİTMEZ)."""
+    def satir(s):
+        if s["tip"] == "kayboldu":
+            t = s["islem"]
+            return f"• {_e(t['giris'])} → {_e(t['cikis'])}: işlem KAYBOLDU"
+        g, c, _ = s["islem"]
+        return f"• {_e(g)} → {_e(c)} · {_e(s['alan'])}: {s['eski']} → {s['yeni']}"
+    if buyuk:
+        return ("⚠️ <b>DEFTER DONDURULDU</b> (bar " + _e(bar) + ")\n"
+                "Kapanmış işlemler toleransın üstünde değişti; defter yazılmadı. "
+                "Pano ve rapor motordan hesaplandığı için doğru, yalnız kayıtlı "
+                "defter bayat kalır. Elle kontrol gerekli.\n"
+                + "\n".join(satir(s) for s in buyuk + kucuk)
+                + f"\nAyrıntı: {_e(CAKISMA())}")
+    return ("🔧 <b>DEFTER OTOMATİK DÜZELTİLDİ</b> (bar " + _e(bar) + ")\n"
+            "Veri kaynağı kapanmış işlemde kuruş düzeltmesi yaptı; defter yeni "
+            "değerlerle yazıldı.\n" + "\n".join(satir(s) for s in kucuk))
 
 
 # ---------------------------------------------------------------- mesaj
@@ -795,6 +1000,24 @@ def giris_bolumu(g):
     return "\n".join(L)
 
 
+def tatil_mesaji(r, m, tk):
+    """Tatil gecesi: aynı raporu ikinci kez göndermek yerine kısa bildirim."""
+    y = _y()
+    b, si = tk["bugun"], tk["sonraki_islem"]
+    L = [f"🏖️ <b>{y['ad']} · PİYASA KAPALI</b>",
+         f"<i>{_e(tarih_tr(b['tarih'], yil=True))} — NYSE tatil: {_e(b['ad'])}</i>", "",
+         "Bugün işlem yok, yeni kapanış yok; <b>kâğıt defter değişmedi</b>.",
+         f"Son kapanış: {_e(tarih_tr(tk['son_bar']))} · portföy "
+         + f"<b>${m['son']:,.0f}</b>".replace(",", "."), ""]
+    emir = emir_bolumu(r)
+    L.append(emir if emir else "🔕 bekleyen emir yok")
+    L.append("")
+    L.append(f"📅 sonraki işlem günü: <b>{_e(si['etiket'])}</b>"
+             + (f" · <b>yarım gün</b> ({YARIM_KAPANIS} ET kapanış)" if si["yarim"] else ""))
+    L.append(f"   o günün raporu {_e(tk['rapor']['etiket'])} 00:30'da gelir")
+    return "\n".join(L)
+
+
 def emir_bolumu(r):
     """Telegram: son kapanışta verilen, sonraki açılışta dolacak emir.
 
@@ -815,8 +1038,15 @@ def emir_bolumu(r):
         else:
             L.append(f"🔔 <b>SONRAKİ AÇILIŞTA KISMİ SATIŞ</b> — pozisyonun %{e['oran'] * 100:.0f}'i")
             L.append(f"   neden: {_e(e['neden'])}")
-    if L:
+    if L and r.get("calendar") is None:
         L.append("   <i>dolum sonraki işlem günü açılış fiyatından</i>")
+    elif L:
+        tk = piyasa_takvimi(r["calendar"][-1])
+        si = tk["sonraki_islem"]
+        L.append(f"   <i>dolum {_e(si['etiket'])} açılış fiyatından</i>"
+                 + (" <i>(yarım gün)</i>" if si["yarim"] else ""))
+        for x in tk["arada_kapali"]:
+            L.append(f"   <i>{_e(x['etiket'])} NYSE kapalı ({_e(x['ad'])}) — emir o güne kadar bekler</i>")
     return "\n".join(L)
 
 
@@ -1134,12 +1364,20 @@ def gunluk_mesaj(d, reg, r, m):
     y = _y()
     L.append(f"{y['emoji']} <b>{y['ad']}</b>")
     L.append("<i>günlük kâğıt takibi</i>")
-    L.append(f"<i>{_e(bugun.date())} kapanışı</i>")
+    _du = gun_durumu(bugun)
+    L.append(f"<i>{_e(bugun.date())} kapanışı</i>"
+             + (f" · ⏰ <b>yarım gün</b> ({YARIM_KAPANIS} ET, {_e(_du['ad'])})"
+                if _du["tur"] == "yarim" else ""))
     L.append("")
 
     emir = emir_bolumu(r)
     if emir:
         L.append(emir)
+        L.append("")
+
+    tk_l = takvim_satirlari(piyasa_takvimi(bugun))
+    if tk_l:
+        L.extend(tk_l)
         L.append("")
 
     _g = B.genc_dusus_durumu(r, qc)
@@ -1814,32 +2052,61 @@ def main():
     else:
         metin = gunluk_mesaj(d, reg, r, m)
         gunluk = True
+
+    # Borsa takvimi koruması (yalnız gece raporu): tatil gecesi aynı raporu
+    # tekrar göndermek yerine kısa bildirim; yeni bar gelmesi gerekirken
+    # gelmediyse rapor UYARIYLA gider (sessiz atlama yok).
+    tatil = False
+    if gunluk and not a.tarih:
+        tk = piyasa_takvimi(bar)
+        if tk["bugun"]["tur"] == "tatil" and bar == tk["beklenen_bar"]:
+            tatil = True
+            metin = tatil_mesaji(r, m, tk)
+        elif bar < tk["beklenen_bar"]:
+            _log(f"UYARI: {tk['beklenen_bar']} kapanışı gelmedi, rapor {bar} ile gidiyor")
+            metin = (f"⚠️ <b>VERİ GECİKMESİ</b> — {_e(tarih_tr(tk['beklenen_bar']))} kapanışı "
+                     f"henüz gelmedi; bu rapor {_e(tarih_tr(bar))} kapanışıyla.\n\n" + metin)
     if a.tarih:
         metin = (f"⏰ <b>GEÇ RAPOR</b> — {_e(a.tarih)} raporu o gece gönderilemedi "
                  f"(cron çöktü); o günün kapanışıyla şimdi üretildi.\n\n" + metin)
         sorun = None                    # geçmiş kesit defterle kıyaslanmaz
-    if sorun and not a.announce and not a.genc_duyuru:
-        metin += ("\n\n⚠️ <b>DEFTER UYARISI</b>: kapanmış "
-                  f"{len(sorun)} işlem kaydı değişti (veri düzeltmesi olabilir). "
-                  f"Ayrıntı: {CAKISMA()}")
-        json.dump({"zaman": datetime.now().isoformat(), "sorun": sorun},
-                  open(CAKISMA(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
     if a.dry_run:
         print(metin)
     else:
         if gunluk or a.yayin or a.genc_duyuru:      # günlük rapor + duyurular abonelere de
             giden, hata = tg_yayin(metin)
-            _log(f"gönderildi ({len(metin)} karakter) · abone {giden} gitti"
+            # tatil satırı "gönderildi" ile BAŞLAMAZ: rapor_durumu onu o barın
+            # raporu saymasın (bar zaten bir gece önce raporlandı).
+            _log(("tatil bildirimi " if tatil else "")
+                 + f"gönderildi ({len(metin)} karakter) · abone {giden} gitti"
                  + (f", {hata} HATA" if hata else ""), bar=bar)
         else:
             tg_gonder(metin)
             _log(f"gönderildi ({len(metin)} karakter)", bar=bar)
 
-    if a.tarih or a.genc_duyuru:        # geç rapor / duyuru canlı defteri ezmez
+    if a.tarih or a.genc_duyuru or tatil:   # geç rapor / duyuru / tatil defteri ezmez
         return
-    if not sorun:                       # yalnız çakışma yokken deftere yaz
+    # Defter kilidi: kuruş düzeltmesi → yaz + sahibe haber; gerçek değişiklik
+    # → dondur + sahibe uyarı. Abone raporuna defter notu GİRMEZ (2026-12-17).
+    kucuk, buyuk = kilit_ayir(sorun)
+    if buyuk:
+        json.dump({"zaman": datetime.now().isoformat(), "sorun": sorun},
+                  open(CAKISMA(), "w", encoding="utf-8"), ensure_ascii=False, indent=1,
+                  default=str)
+    else:
         defter_yaz(r, m)
+    if kucuk or buyuk:
+        not_ = kilit_mesaji(kucuk, buyuk, bar)
+        _log(("DEFTER DONDURULDU" if buyuk else "defter otomatik düzeltildi")
+             + f" · {len(kucuk)} küçük, {len(buyuk)} büyük fark", bar=bar)
+        if a.dry_run:
+            print("\n[yalnız sahibe]\n" + not_)
+        else:
+            try:
+                tg_gonder(not_)
+            except Exception as e:
+                _log(f"defter bildirimi GÖNDERİLEMEDİ · {type(e).__name__}: {e}")
 
 
 

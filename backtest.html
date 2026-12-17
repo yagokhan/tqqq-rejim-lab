@@ -86,6 +86,12 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
 .poz-f{display:inline-block;font-size:9.5px;padding:0 4px;margin:0 2px 2px 0;border-radius:3px;font-weight:600;}
 .poz-f.g{background:rgba(34,160,90,.18);color:#1f9a55;}
 .poz-f.r{background:rgba(200,60,60,.13);color:#c04848;opacity:.8;}
+.dg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px 18px;margin-top:8px;}
+.dg-baslik{font-size:11px;font-weight:600;opacity:.8;margin:2px 0 4px;}
+.dg-tablo td,.dg-tablo th{font-size:11.5px;padding:2px 6px;white-space:nowrap;text-align:right;}
+.dg-tablo td:first-child,.dg-tablo th:first-child{text-align:left;}
+.dg-tablo tr.dg-top td{border-top:1px solid rgba(127,127,127,.35);font-weight:600;}
+.dg-bar{display:inline-block;height:9px;border-radius:2px;vertical-align:middle;margin-right:4px;}
 .poz-hr{border:0;border-top:1px dashed rgba(127,127,127,.35);margin:4px 0;}
 </style>
 </head>
@@ -124,6 +130,8 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
     </div>
 
     <div class="card"><div class="mcards" id="pp-metrics"></div></div>
+
+    <div class="card" id="pp-takvim" style="display:none;" title="NYSE borsa takvimi: tatil ve yarım günler. Emir her zaman sonraki İŞLEM GÜNÜ açılışında dolar; tatil gecesi Telegram'a aynı rapor yerine kısa 'piyasa kapalı' bildirimi gider ve defter değişmez."></div>
 
     <div class="card" id="pp-genc" style="display:none;" title="Aday 'genç düşüş' kuralı bugün ne derdi. YALNIZ BİLGİ: motor bu kuralı uygulamaz, emirler değişmez. Kural: bu düşüşte dip %30 stopu yendiyse, yeni dip alımı ancak QQQ zirvesinden en fazla 60 işlem günü geçmişse. Gerçek TQQQ'da (2010-26) bedeli sıfır; sentetik 2008 ve dot-com'da art arda stopu kesiyor."></div>
 
@@ -354,7 +362,7 @@ tr.ddrow td:first-child{box-shadow:inset 3px 0 0 rgba(255,93,108,.55)}
       <div class="card" id="bt-grid-wrap" style="display:none;" title="Grid-search açıkken: taranan parametre kombinasyonları, ROI'ye göre."><div class="kicker" style="margin-bottom:8px;">Grid-Search (ROI'ye göre)</div><div class="scroll"><table id="bt-grid"></table></div></div>
       <div class="card" title="Yıl × ay getiri ısı tablosu; sağda yıllık toplam."><div class="kicker" style="margin-bottom:8px;">Aylık getiri (%)</div><div class="scroll"><table id="bt-monthly"></table></div></div>
       <div class="card" id="bt-poz-kart" title="Her pozisyon tek satır: kararın verildiği gündeki koşullar, dolum, kısmi ve tam çıkış, tutma süresi ve kâr/zarar."><button class="btn" id="bt-poz-jpeg" onclick="pozJpeg()" style="float:right;padding:5px 12px;font-size:12px;" title="Tablonun tamamını (kaydırma dışında kalan sütunlar dahil) JPEG olarak indir">📷 JPEG kaydet</button><div class="kicker" style="margin-bottom:8px;">Pozisyon detayı (<span id="bt-poz-n">0</span>) <span class="muted" style="font-weight:400;font-size:11px;">— koşullar karar günü kapanışından; dolum ertesi gün açılışta</span></div>
-        <div id="bt-poz-ozet" class="mono muted" style="font-size:11px;margin:-2px 0 8px;"></div><div class="scroll"><table id="bt-pozisyonlar" class="poz-tablo"></table></div></div>
+        <div id="bt-poz-ozet" class="mono muted" style="font-size:11px;margin:-2px 0 8px;"></div><div id="bt-poz-dagilim" style="margin:0 0 12px;"></div><div class="scroll"><table id="bt-pozisyonlar" class="poz-tablo"></table></div></div>
       <div class="card" title="Kapanan tüm işlemler: giriş/çıkış tarihi ve fiyatı, P&L, % ve sonuç etiketi."><div class="kicker" style="margin-bottom:8px;">İşlemler (<span id="bt-trade-n">0</span>) <span class="muted" style="font-weight:400;font-size:11px;">— satıra tıkla → giriş/çıkış mum grafiği + o işlemde görülen maks kâr/zarar</span></div>
         <div id="bt-dd-note" class="mono muted" style="font-size:11px;margin:-2px 0 8px;"></div><div class="scroll"><table id="bt-trades"></table></div></div>
       <div id="bt-grafik-yuva">
@@ -587,6 +595,41 @@ function renderPaper(d){
      'Pozisyonun AÇIK olduğu GÜN oranı — ağırlık DEĞİLDİR. Yarım satıştan sonra bile '
      + 'pozisyon açık kaldığı için bu sayı yüksek kalır; şu anki ağırlık için soldaki karta bak.'],
   ].map(([l,v,c,t])=>`<div class="mc" title="${t}"><div class="v ${c}">${v}</div><div class="l">${l}</div></div>`).join('');
+
+  // ── piyasa takvimi (NYSE tatil / yarım gün) ──
+  {
+    const tk = d.takvim, kutu = $('pp-takvim');
+    if(tk){
+      const b = tk.bugun, si = tk.sonraki_islem;
+      const durum = {acik: ['🟢', 'açık', '09:30-16:00 ET'],
+                     yarim: ['⏰', 'yarım gün', '09:30-' + (b.kapanis||'13:00') + ' ET'],
+                     tatil: ['🏖️', 'KAPALI', ''], haftasonu: ['💤', 'hafta sonu', '']}[b.tur];
+      const renk = b.tur === 'tatil' ? '#e5a100' : (b.tur === 'yarim' ? '#5b8def' : 'rgba(138,149,173,.4)');
+      kutu.style.display = '';
+      kutu.style.borderLeft = `4px solid ${renk}`;
+      const yak = tk.yaklasan.filter(x => (new Date(x.tarih) - new Date(tk.son_bar)) / 86400000 <= 45);
+      kutu.innerHTML =
+        `<div class="kicker" style="margin-bottom:8px;">📅 Piyasa takvimi (NYSE)</div>`
+        + `<div class="mono" style="font-size:13px;line-height:1.8;">`
+        + `Bugün <b>${escH(b.etiket)}</b> · ${b.saat_et} ET: ${durum[0]} <b>${durum[1]}</b>`
+        + (b.ad ? ` — ${escH(b.ad)}` : '') + (durum[2] ? ` <span class="muted">(${durum[2]})</span>` : '') + '<br>'
+        + `Son kapanış <b>${escH(tk.son_bar)}</b> · sonraki işlem günü <b>${escH(si.etiket)}</b>`
+        + (si.yarim ? ' <span class="muted">(yarım gün, 13:00 ET)</span>' : '')
+        + ` · emir varsa o açılışta dolar · rapor ${escH(tk.rapor.etiket)} 00:30<br>`
+        + (tk.arada_kapali.length
+            ? `<span style="color:#e5a100;">Arada kapalı: ${tk.arada_kapali.map(x => escH(x.etiket + ' (' + x.ad + ')')).join(', ')}</span><br>` : '')
+        + (tk.beklenen_bar > tk.son_bar
+            ? `<span class="neg">⚠️ ${escH(tk.beklenen_bar)} kapanışı gelmeliydi, veri henüz yok — Yenile'yi dene.</span><br>` : '')
+        + '</div>'
+        + (yak.length
+            ? '<table style="font-size:12px;margin-top:6px;"><thead><tr><th>Gün</th><th>Durum</th><th style="text-align:left;">Neden</th></tr></thead><tbody>'
+              + yak.map(x => `<tr><td class="mono">${escH(x.etiket)} <span class="muted">${x.tarih.slice(0,4)}</span></td>`
+                  + `<td class="mono">${x.tur === 'tatil' ? '🏖️ <b>kapalı</b>' : '⏰ yarım gün · ' + x.kapanis + ' ET'}</td>`
+                  + `<td style="text-align:left;">${escH(x.ad)}</td></tr>`).join('')
+              + '</tbody></table>'
+            : '<div class="muted" style="font-size:12px;">Önümüzdeki 45 günde tatil ya da yarım gün yok.</div>');
+    } else { kutu.style.display = 'none'; }
+  }
 
   // ── "genç düşüş" uyarısı (yalnız bilgi; motor uygulamaz) ──
   {
@@ -1480,6 +1523,89 @@ async function pozJpeg(){
   finally{ kopya.remove(); btn.disabled = false; btn.textContent = eski; }
 }
 
+// DİP / NORMAL DAĞILIMI — seçilen tarih aralığındaki KAPANAN pozisyonlardan.
+// İki alım kuralının sonuçları ayrı okunsun diye: özet, getiri kovaları,
+// son çıkış nedeni, yıllara göre. Açık pozisyon istatistiğe girmez (sayılır).
+const DG_KOVA = [[-Infinity,-20,'< −%20'],[-20,-10,'−20…−10'],[-10,0,'−10…0'],[0,10,'0…10'],
+                 [10,25,'10…25'],[25,50,'25…50'],[50,100,'50…100'],[100,Infinity,'≥ %100']];
+function pozDagilim(P, cfg){
+  const kap = P.filter(p => !p.acik), acik = P.filter(p => p.acik);
+  const TUR = [['normal','📈 Normal','#3fb950'], ['dip','🕳️ Dip','#4ec9ff']];
+  const ort = a => a.length ? a.reduce((s,x)=>s+x,0)/a.length : null;
+  const med = a => { if(!a.length) return null; const b=[...a].sort((x,y)=>x-y), k=b.length>>1;
+                     return b.length%2 ? b[k] : (b[k-1]+b[k])/2; };
+  const top10k = kap.reduce((s,p)=>s+p.sabit_10k,0);
+  const fp = v => v==null ? '—' : Fp(v);
+  const sinif = v => v==null ? '' : (v>=0?'pos':'neg');
+
+  // 1) özet
+  const ozetSatir = (ad, a, id, cls='') => {
+    const g = a.map(p=>p.getiri_pct), kz = a.filter(p=>p.kar>0).length, t10 = a.reduce((s,p)=>s+p.sabit_10k,0);
+    const kar = a.filter(p=>p.sabit_10k>0).reduce((s,p)=>s+p.sabit_10k,0);
+    const zar = -a.filter(p=>p.sabit_10k<0).reduce((s,p)=>s+p.sabit_10k,0);
+    return `<tr class="${cls}"><td>${ad}</td><td data-n="${id}">${a.length}</td>`
+      + `<td>${kz} <span class="muted">(%${a.length?F(100*kz/a.length,0):'—'})</span></td>`
+      + `<td class="${sinif(ort(g))}">${fp(ort(g))}</td><td class="${sinif(med(g))}">${fp(med(g))}</td>`
+      + `<td class="pos">${a.length?Fp(Math.max(...g)):'—'}</td><td class="neg">${a.length?Fp(Math.min(...g)):'—'}</td>`
+      + `<td>${a.length?F(ort(a.map(p=>p.gun)),0):'—'}</td>`
+      + `<td>${zar>0?F(kar/zar,2):(kar>0?'∞':'—')}</td>`
+      + `<td class="${sinif(t10)}"><b>${F(t10,0)}</b></td>`
+      + `<td>${top10k && a!==kap ? '%'+F(100*t10/top10k,0) : (a===kap?'%100':'—')}</td>`
+      + `<td class="${sinif(a.reduce((s,p)=>s+p.kar,0))}">${F(a.reduce((s,p)=>s+p.kar,0),0)}</td></tr>`;
+  };
+  const ozet = '<table class="dg-tablo"><thead><tr><th>Tür</th><th>Kapanan</th><th>Kârlı</th>'
+    + '<th title="Pozisyon başına ortalama fiyat getirisi">Ort %</th><th>Medyan %</th><th>En iyi</th><th>En kötü</th>'
+    + '<th title="Takvim günü">Ort gün</th><th title="Kârlı pozisyonların $10k toplamı ÷ zararlıların">Kâr faktörü</th>'
+    + '<th title="Her pozisyona sabit $10.000">$10k toplam</th><th title="$10k toplamındaki payı">Pay</th>'
+    + '<th title="Bileşik sermayeyle K/Z $">Bileşik $</th></tr></thead><tbody>'
+    + TUR.map(([t,ad]) => ozetSatir(ad, kap.filter(p=>p.tur===t), t)).join('')
+    + ozetSatir('Toplam', kap, 'toplam', 'dg-top') + '</tbody></table>';
+
+  // 2) getiri kovaları
+  const kovalar = TUR.map(([t]) => DG_KOVA.map(([a,b]) =>
+    kap.filter(p => p.tur===t && p.getiri_pct>=a && p.getiri_pct<b).length));
+  const enCok = Math.max(1, ...kovalar.flat());
+  const kova = '<table class="dg-tablo"><thead><tr><th>Getiri</th>'
+    + TUR.map(([,ad])=>`<th style="text-align:left;">${ad}</th>`).join('') + '</tr></thead><tbody>'
+    + DG_KOVA.map(([,,etiket],i) => `<tr><td>${etiket}</td>` + TUR.map(([t,,renk],j) =>
+        `<td style="text-align:left;"><span class="dg-bar" style="width:${Math.round(70*kovalar[j][i]/enCok)}px;background:${renk};${kovalar[j][i]?'':'opacity:0'}"></span><span data-kova="${t}">${kovalar[j][i]}</span></td>`).join('') + '</tr>').join('')
+    + '</tbody></table>';
+
+  // 3) son çıkış nedeni (kısmi kâr satışı ayrı sayılır)
+  const neden = p => { const c = p.cikislar.filter(c => c.tarih); return c.length ? c[c.length-1].neden : '—'; };
+  const nedenler = [...new Set(kap.map(neden))].sort();
+  const yarim = t => kap.filter(p => p.tur===t && p.cikislar.some(c => c.tarih && c.pay_pct < 100)).length;
+  const cikis = '<table class="dg-tablo"><thead><tr><th>Son çıkış</th>'
+    + TUR.map(([,ad])=>`<th>${ad}</th>`).join('') + '</tr></thead><tbody>'
+    + nedenler.map(n => `<tr><td>${escH(n)}</td>` + TUR.map(([t]) => {
+        const a = kap.filter(p => p.tur===t && neden(p)===n);
+        return `<td>${a.length || '<span class="muted">0</span>'}${a.length?` <span class="${sinif(ort(a.map(p=>p.getiri_pct)))}" style="font-size:10.5px;">${Fp(ort(a.map(p=>p.getiri_pct)))}</span>`:''}</td>`;
+      }).join('') + '</tr>').join('')
+    + `<tr class="dg-top"><td title="+%${cfg.half_gain||100}'de kısmi satış yapılan pozisyon">kâr satışı yapılan</td>`
+    + TUR.map(([t]) => `<td>${yarim(t)}</td>`).join('') + '</tr></tbody></table>';
+
+  // 4) yıllara göre (giriş yılı)
+  const yillar = [...new Set(kap.map(p => p.giris.tarih.slice(0,4)))].sort();
+  const yilHucre = a => a.length
+    ? `<td>${a.length} <span class="muted">(${a.filter(p=>p.kar>0).length}✓)</span></td><td class="${sinif(ort(a.map(p=>p.getiri_pct)))}">${Fp(ort(a.map(p=>p.getiri_pct)))}</td><td class="${sinif(a.reduce((s,p)=>s+p.sabit_10k,0))}">${F(a.reduce((s,p)=>s+p.sabit_10k,0),0)}</td>`
+    : '<td class="muted">—</td><td></td><td></td>';
+  const yil = '<table class="dg-tablo"><thead><tr><th rowspan="2">Giriş yılı</th>'
+    + TUR.map(([,ad])=>`<th colspan="3" style="text-align:center;">${ad}</th>`).join('') + '</tr><tr>'
+    + TUR.map(()=>'<th>adet</th><th>ort %</th><th>$10k</th>').join('') + '</tr></thead><tbody>'
+    + yillar.map(y => `<tr><td>${y}</td>` + TUR.map(([t]) =>
+        yilHucre(kap.filter(p => p.tur===t && p.giris.tarih.startsWith(y)))).join('') + '</tr>').join('')
+    + '</tbody></table>';
+
+  return `<div class="dg-baslik">Dip / normal alım dağılımı — ${cfg.start} → ${cfg.end}, kapanan ${kap.length} pozisyon`
+    + (acik.length ? ` <span class="muted">(+${acik.length} açık ${acik[0].tur}, sayılmadı)</span>` : '') + '</div>'
+    + `<div class="scroll">${ozet}</div>`
+    + '<div class="dg-grid">'
+    + `<div><div class="dg-baslik">Getiri dağılımı (pozisyon sayısı)</div>${kova}</div>`
+    + `<div><div class="dg-baslik">Çıkış nedeni <span class="muted" style="font-weight:400;">— adet · ort %</span></div>${cikis}</div>`
+    + `<div><div class="dg-baslik">Yıllara göre</div><div class="scroll">${yil}</div></div>`
+    + '</div>';
+}
+
 function renderPozisyonlar(d){
   window.__sonBelge = d;
   const P = d.pozisyonlar || [], cfg = d.config || {};
@@ -1494,6 +1620,8 @@ function renderPozisyonlar(d){
     + ` (%${kap.length ? F(100*kz/kap.length,0) : '—'}) · ${ozet('normal')} · ${ozet('dip')}`
     + ` · $10k sabit toplam <b>${F(kap.reduce((s,p)=>s+p.sabit_10k,0),0)}</b>`
     + (P.some(p=>p.acik) ? ' · <b>1 açık</b>' : '');
+  try{ $('bt-poz-dagilim').innerHTML = pozDagilim(P, cfg); }
+  catch(e){ $('bt-poz-dagilim').innerHTML = ''; showErr('dip/normal dağılımı çizilemedi: '+e.message); }
   const bas = '<thead><tr><th>#</th><th>Tür</th><th>Giriş</th><th>Giriş koşulları</th>'
     + '<th>Çıkış</th><th>Çıkış nedeni ve koşulları</th><th title="Takvim günü / işlem günü">Süre</th>'
     + '<th title="Tutarken kapanışa göre görülen en derin ve en yüksek seviye, giriş fiyatına göre">En dip / tepe</th>'

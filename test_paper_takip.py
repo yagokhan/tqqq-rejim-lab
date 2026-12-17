@@ -497,3 +497,129 @@ def test_gunluk_fred_sonraki_yok_metin_acik():
 def test_haftalik_metin_sonraki_tarihi_soyler():
     assert P.fred_yayin("likidite", "2026-11-11")["metin"] == \
         "FRED son yayın 11.11 · haftalık, sonraki ~19.11"
+
+
+# ------------------------------------------------- borsa takvimi (2026-11-26)
+# Şükran Günü gecesi cron eski barla AYNI raporu ikinci kez gönderecekti.
+from datetime import datetime as _dt
+from zoneinfo import ZoneInfo as _ZI
+
+
+def _et(s):
+    return _dt.fromisoformat(s).replace(tzinfo=_ZI("America/New_York"))
+
+
+def test_nyse_tatil_ve_yarim_gunler():
+    t = P.tatiller("2026-01-01", "2027-12-31")
+    assert t[pd.Timestamp("2026-11-26")] == "Şükran Günü"
+    assert t[pd.Timestamp("2026-07-03")] == "Bağımsızlık Günü"     # 4 Temmuz Cumartesi
+    # Yılbaşı Cumartesi → NYSE 31 Aralık'ta AÇIK
+    assert pd.Timestamp("2027-12-31") not in t
+    y = P.yarim_gunler("2025-01-01", "2026-12-31")
+    assert pd.Timestamp("2026-11-27") in y and pd.Timestamp("2026-12-24") in y
+    assert pd.Timestamp("2025-07-03") in y
+    assert pd.Timestamp("2026-07-02") not in y and pd.Timestamp("2026-07-03") not in y
+
+
+def test_beklenen_bar_tatilde_onceki_gun():
+    assert str(P.beklenen_bar(_et("2026-11-26 16:30")).date()) == "2026-11-25"   # tatil
+    assert str(P.beklenen_bar(_et("2026-11-27 12:00")).date()) == "2026-11-25"   # yarım gün, kapanmadı
+    assert str(P.beklenen_bar(_et("2026-11-27 13:20")).date()) == "2026-11-27"   # 13:00 kapandı
+    assert str(P.beklenen_bar(_et("2026-11-30 10:00")).date()) == "2026-11-27"
+
+
+def test_takvim_sonraki_islem_ve_satirlar():
+    tk = P.piyasa_takvimi("2026-11-25", simdi=_et("2026-11-25 16:40"))
+    assert tk["sonraki_islem"]["tarih"] == "2026-11-27" and tk["sonraki_islem"]["yarim"]
+    assert [x["tarih"] for x in tk["arada_kapali"]] == ["2026-11-26"]
+    assert tk["rapor"]["tarih"] == "2026-11-28"
+    metin = "\n".join(P.takvim_satirlari(tk))
+    assert "KAPALI" in metin and "yarım gün" in metin and "Cum 27 Kas" in metin
+    # sakin hafta: takvim bölümü hiç çıkmaz
+    assert P.takvim_satirlari(P.piyasa_takvimi("2026-11-10", simdi=_et("2026-11-10 16:40"))) == []
+
+
+def test_emir_dolum_gunu_tatili_atlar():
+    r = {"calendar": pd.DatetimeIndex(["2026-11-25"]),
+         "bekleyen": [{"tur": "cikis", "neden": "test"}], "son_durum": {"nakit": 0}}
+    m = P.emir_bolumu(r)
+    assert "dolum Cum 27 Kas açılış" in m and "Per 26 Kas NYSE kapalı" in m
+
+
+def test_yarim_gun_raporu_kendini_yaklasan_saymaz():
+    tk = P.piyasa_takvimi("2026-11-27", simdi=_et("2026-11-27 17:30"))
+    assert P.takvim_satirlari(tk) == []          # 30 Kas haftası sakin
+    tk = P.piyasa_takvimi("2026-12-23", simdi=_et("2026-12-23 17:30"))
+    metin = "\n".join(P.takvim_satirlari(tk))
+    assert "Per 24 Ara" in metin and "Cum 25 Ara" in metin
+
+
+# ------------------------------------------------ defter kilidi: kuruş düzeltmesi
+_ISLEM = {"giris": "2026-11-06", "cikis": "2026-11-16", "tur": "dip", "pay": 1.0,
+          "giris_fiyat": 52.72, "cikis_fiyat": 55.382, "bar": 6,
+          "getiri_pct": 5.05, "kar": 189.0, "neden": "x"}
+
+
+def test_kurus_duzeltmesi_kucuk_sayilir():
+    """2026-12-17 olayı: Yahoo çıkışı 55,382→55,39 düzeltti, kâr 189,00→189,58."""
+    yeni = dict(_ISLEM, cikis_fiyat=55.39, kar=189.58, getiri_pct=5.06)
+    sorun = P.kilit_kontrol({"trades": [_ISLEM]}, [yeni])
+    kucuk, buyuk = P.kilit_ayir(sorun)
+    assert kucuk and not buyuk
+
+
+def test_gercek_degisiklik_buyuk_sayilir():
+    yeni = dict(_ISLEM, cikis_fiyat=57.0, kar=303.0, getiri_pct=8.1)
+    kucuk, buyuk = P.kilit_ayir(P.kilit_kontrol({"trades": [_ISLEM]}, [yeni]))
+    assert buyuk
+
+
+def test_kaybolan_islem_hep_buyuk():
+    kucuk, buyuk = P.kilit_ayir(P.kilit_kontrol({"trades": [_ISLEM]}, []))
+    assert buyuk and buyuk[0]["tip"] == "kayboldu"
+
+
+def _kilit_kosusu(tmp_path, monkeypatch, oynat):
+    """Gerçek önbellekle günlük koşu; defterdeki ilk kapanmış işlemi `oynat` bozar."""
+    d, reg, r, m = P.kos(yenile=False)
+    eski = [dict(t) for t in r["trades"]]
+    oynat(eski[0])
+    defter = tmp_path / "defter.json"
+    defter.write_text(json.dumps({"son_bar": "2000-01-01", "trades": eski, "acik": None}))
+    cakisma = tmp_path / "cakisma.json"
+    monkeypatch.setattr(P, "DEFTER", lambda: str(defter))
+    monkeypatch.setattr(P, "CAKISMA", lambda: str(cakisma))
+    monkeypatch.setattr(P, "_log", lambda *a, **k: None)
+    gercek = P.piyasa_takvimi
+
+    def takvim(b):                      # bugün tatil olsa da koşu defteri yazsın
+        tk = gercek(b)
+        bar = str(r["calendar"][-1].date())
+        return {**tk, "bugun": {**tk["bugun"], "tur": "işlem"}, "beklenen_bar": bar}
+    monkeypatch.setattr(P, "piyasa_takvimi", takvim)
+    sahip, yayin = [], []
+    monkeypatch.setattr(P, "tg_gonder", lambda msg: sahip.append(msg))
+    monkeypatch.setattr(P, "tg_yayin", lambda msg: yayin.append(msg) or (0, 0))
+    monkeypatch.setattr(sys, "argv", ["paper_takip.py", "--no-refresh"])
+    P.main()
+    return json.loads(defter.read_text()), cakisma, sahip, yayin, r
+
+
+def test_kucuk_duzeltme_defteri_yazar_yalniz_sahibe_haber(tmp_path, monkeypatch):
+    def oynat(t):
+        t["kar"] = round(t["kar"] - 0.58, 2)
+    yeni, cakisma, sahip, yayin, r = _kilit_kosusu(tmp_path, monkeypatch, oynat)
+    assert yeni["son_bar"] == str(r["calendar"][-1].date()), "defter güncellenmeli"
+    assert not cakisma.exists()
+    assert len(sahip) == 1 and "düzelt" in sahip[0].lower()
+    assert len(yayin) == 1 and "DEFTER" not in yayin[0], "abone raporuna defter notu girmez"
+
+
+def test_buyuk_degisiklik_defteri_dondurur_yalniz_sahibe_uyari(tmp_path, monkeypatch):
+    def oynat(t):
+        t["cikis_fiyat"] = round(t["cikis_fiyat"] * 1.05, 2)
+    yeni, cakisma, sahip, yayin, r = _kilit_kosusu(tmp_path, monkeypatch, oynat)
+    assert yeni["son_bar"] == "2000-01-01", "defter donmalı"
+    assert cakisma.exists()
+    assert len(sahip) == 1 and "DEFTER" in sahip[0]
+    assert len(yayin) == 1 and "DEFTER" not in yayin[0]
